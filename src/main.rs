@@ -1,12 +1,20 @@
+use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use bytes::Bytes;
 use c2pa::{
     assertions::{c2pa_action, Action, Actions, DigitalSourceType},
-    Manifest, Reader,
+    create_signer,
+    crypto::raw_signature::SigningAlg,
+    Builder, Manifest, Reader,
+};
+use image::{
+    codecs::{jpeg::JpegEncoder, png::PngEncoder},
+    imageops::FilterType,
+    DynamicImage, GenericImageView, ImageEncoder, ImageFormat,
 };
 use lambda_http::{http::Method, run, service_fn, Body, Error, Request, Response};
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
-use std::{collections::HashSet, io::Cursor};
+use std::{collections::HashSet, env, fs, io::Cursor};
 
 type ManifestCheck = fn(&Reader, &ManifestLineage<'_>) -> AnalysisCheck;
 
@@ -15,6 +23,11 @@ const CHECKS: [ManifestCheck; 3] = [
     check_has_edits,
     check_has_ai_operations,
 ];
+
+const MAX_IMAGE_DIMENSION: u32 = 1350;
+const JPEG_QUALITY: u8 = 90;
+const CLAIM_GENERATOR_NAME: &str = "c2pa-rust-function";
+const ORIGINAL_INGREDIENT_LABEL: &str = "original-upload";
 
 const SIGNING_CREDENTIAL_TRUSTED: &str = "signingCredential.trusted";
 const SIGNING_CREDENTIAL_UNTRUSTED: &str = "signingCredential.untrusted";
@@ -109,11 +122,34 @@ struct ManifestAnalysis {
 }
 
 #[derive(Serialize)]
+struct ProcessingDimensions {
+    width: u32,
+    height: u32,
+}
+
+#[derive(Serialize)]
+struct ProcessingSummary {
+    resized: bool,
+    manifest_updated: bool,
+    max_longest_edge: u32,
+    original: ProcessingDimensions,
+    output: ProcessingDimensions,
+}
+
+#[derive(Serialize)]
+struct AssetResponse {
+    mime_type: String,
+    base64: String,
+}
+
+#[derive(Serialize)]
 struct AnalysisResponse {
     has_c2pa: bool,
     verdict: Verdict,
     analysis: ManifestAnalysis,
     manifest: Option<Value>,
+    processing: ProcessingSummary,
+    asset: AssetResponse,
 }
 
 struct ManifestLineage<'a> {
@@ -127,6 +163,23 @@ struct ActionRecord {
     action_name: String,
     digital_source_type: Option<String>,
     when: Option<String>,
+}
+
+struct ResizeResult {
+    mime_type: String,
+    original_width: u32,
+    original_height: u32,
+    output_width: u32,
+    output_height: u32,
+    resized: bool,
+    bytes: Vec<u8>,
+}
+
+struct SignerConfig {
+    cert_chain: Vec<u8>,
+    private_key: Vec<u8>,
+    algorithm: SigningAlg,
+    timestamp_url: Option<String>,
 }
 
 impl Serialize for TrustTier {
@@ -240,7 +293,7 @@ async fn parse_uploaded_image(event: Request) -> Result<(String, Vec<u8>), Error
         if field.name() == Some("file") {
             mime_type = field
                 .content_type()
-                .map(|m| m.to_string())
+                .map(|m| normalize_image_mime_type(m.as_ref()))
                 .unwrap_or_else(|| "image/jpeg".to_string());
             image_bytes = field.bytes().await?.to_vec();
         }
@@ -251,6 +304,255 @@ async fn parse_uploaded_image(event: Request) -> Result<(String, Vec<u8>), Error
     }
 
     Ok((mime_type, image_bytes))
+}
+
+fn normalize_image_mime_type(mime_type: &str) -> String {
+    match mime_type {
+        "image/jpg" => "image/jpeg".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn image_format_for_mime_type(mime_type: &str) -> Option<ImageFormat> {
+    match mime_type {
+        "image/jpeg" => Some(ImageFormat::Jpeg),
+        "image/png" => Some(ImageFormat::Png),
+        _ => None,
+    }
+}
+
+fn calculate_output_dimensions(width: u32, height: u32, max_dimension: u32) -> (u32, u32) {
+    let longest = width.max(height);
+    if longest <= max_dimension {
+        return (width, height);
+    }
+
+    if width >= height {
+        let scaled_height = ((u64::from(height) * u64::from(max_dimension)) + u64::from(width) / 2)
+            / u64::from(width);
+        (max_dimension, scaled_height.max(1) as u32)
+    } else {
+        let scaled_width = ((u64::from(width) * u64::from(max_dimension)) + u64::from(height) / 2)
+            / u64::from(height);
+        (scaled_width.max(1) as u32, max_dimension)
+    }
+}
+
+fn resize_image_to_limit(mime_type: &str, image_bytes: &[u8]) -> Result<ResizeResult, String> {
+    let normalized_mime_type = normalize_image_mime_type(mime_type);
+    let image_format = image_format_for_mime_type(&normalized_mime_type).ok_or_else(|| {
+        format!(
+            "Unsupported image type `{normalized_mime_type}`. This function currently supports JPEG and PNG uploads."
+        )
+    })?;
+
+    let decoded = image::load_from_memory_with_format(image_bytes, image_format)
+        .map_err(|err| format!("Failed to decode image: {err}"))?;
+    let (original_width, original_height) = decoded.dimensions();
+    let (output_width, output_height) =
+        calculate_output_dimensions(original_width, original_height, MAX_IMAGE_DIMENSION);
+
+    if (original_width, original_height) == (output_width, output_height) {
+        return Ok(ResizeResult {
+            mime_type: normalized_mime_type,
+            original_width,
+            original_height,
+            output_width,
+            output_height,
+            resized: false,
+            bytes: image_bytes.to_vec(),
+        });
+    }
+
+    let resized = decoded.resize_exact(output_width, output_height, FilterType::CatmullRom);
+    let bytes = encode_image(&resized, image_format)
+        .map_err(|err| format!("Failed to encode resized image: {err}"))?;
+
+    Ok(ResizeResult {
+        mime_type: normalized_mime_type,
+        original_width,
+        original_height,
+        output_width,
+        output_height,
+        resized: true,
+        bytes,
+    })
+}
+
+fn encode_image(image: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, image::ImageError> {
+    let mut output = Vec::new();
+
+    match format {
+        ImageFormat::Jpeg => {
+            let mut encoder = JpegEncoder::new_with_quality(&mut output, JPEG_QUALITY);
+            encoder.encode_image(image)?;
+        }
+        ImageFormat::Png => {
+            let rgba = image.to_rgba8();
+            let encoder = PngEncoder::new(&mut output);
+            encoder.write_image(
+                rgba.as_raw(),
+                rgba.width(),
+                rgba.height(),
+                image::ExtendedColorType::Rgba8,
+            )?;
+        }
+        _ => unreachable!("image format already validated"),
+    }
+
+    Ok(output)
+}
+
+fn env_bytes(value_key: &str, path_key: &str) -> Result<Vec<u8>, String> {
+    if let Ok(value) = env::var(value_key) {
+        if value.trim().is_empty() {
+            return Err(format!(
+                "Environment variable `{value_key}` is set but empty."
+            ));
+        }
+
+        return Ok(value.into_bytes());
+    }
+
+    if let Ok(path) = env::var(path_key) {
+        if path.trim().is_empty() {
+            return Err(format!(
+                "Environment variable `{path_key}` is set but empty."
+            ));
+        }
+
+        return fs::read(&path)
+            .map_err(|err| format!("Failed reading `{path_key}` file `{path}`: {err}"));
+    }
+
+    Err(format!(
+        "Missing signing credentials. Set `{value_key}` or `{path_key}`."
+    ))
+}
+
+fn parse_signing_alg(value: &str) -> Result<SigningAlg, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "es256" => Ok(SigningAlg::Es256),
+        "es384" => Ok(SigningAlg::Es384),
+        "es512" => Ok(SigningAlg::Es512),
+        "ps256" => Ok(SigningAlg::Ps256),
+        "ps384" => Ok(SigningAlg::Ps384),
+        "ps512" => Ok(SigningAlg::Ps512),
+        "ed25519" => Ok(SigningAlg::Ed25519),
+        other => Err(format!(
+            "Unsupported signing algorithm `{other}`. Use one of es256, es384, es512, ps256, ps384, ps512, or ed25519."
+        )),
+    }
+}
+
+fn signer_config_from_env() -> Result<SignerConfig, String> {
+    let cert_chain = env_bytes("C2PA_SIGN_CERT_PEM", "C2PA_SIGN_CERT_PATH")?;
+    let private_key = env_bytes("C2PA_SIGN_KEY_PEM", "C2PA_SIGN_KEY_PATH")?;
+    let algorithm = match env::var("C2PA_SIGN_ALG") {
+        Ok(value) => parse_signing_alg(&value)?,
+        Err(_) => SigningAlg::Es256,
+    };
+    let timestamp_url = env::var("C2PA_TIMESTAMP_URL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty());
+
+    Ok(SignerConfig {
+        cert_chain,
+        private_key,
+        algorithm,
+        timestamp_url,
+    })
+}
+
+fn sign_resized_image(
+    mime_type: &str,
+    original_bytes: &[u8],
+    resized: &ResizeResult,
+) -> Result<Vec<u8>, String> {
+    let signer_config = signer_config_from_env()?;
+    let signer = create_signer::from_keys(
+        &signer_config.cert_chain,
+        &signer_config.private_key,
+        signer_config.algorithm,
+        signer_config.timestamp_url,
+    )
+    .map_err(|err| format!("Failed to create C2PA signer: {err}"))?;
+
+    let definition = json!({
+        "title": "Resized image",
+        "format": mime_type,
+        "claim_generator_info": [
+            {
+                "name": CLAIM_GENERATOR_NAME,
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        ]
+    })
+    .to_string();
+
+    let mut builder = Builder::from_json(&definition)
+        .map_err(|err| format!("Failed to create manifest builder: {err}"))?;
+
+    builder
+        .add_ingredient_from_stream(
+            json!({
+                "title": "Original upload",
+                "relationship": "parentOf",
+                "label": ORIGINAL_INGREDIENT_LABEL,
+            })
+            .to_string(),
+            mime_type,
+            &mut Cursor::new(original_bytes),
+        )
+        .map_err(|err| format!("Failed to add original upload as ingredient: {err}"))?;
+
+    builder
+        .add_action(json!({
+            "action": c2pa_action::RESIZED,
+            "parameters": {
+                "ingredientIds": [ORIGINAL_INGREDIENT_LABEL],
+                "from": {
+                    "width": resized.original_width,
+                    "height": resized.original_height,
+                },
+                "to": {
+                    "width": resized.output_width,
+                    "height": resized.output_height,
+                },
+                "longestEdgeLimit": MAX_IMAGE_DIMENSION,
+            },
+            "softwareAgent": {
+                "name": CLAIM_GENERATOR_NAME,
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }))
+        .map_err(|err| format!("Failed to add resize action to manifest: {err}"))?;
+
+    let mut source = Cursor::new(resized.bytes.as_slice());
+    let mut dest = Cursor::new(Vec::new());
+
+    builder
+        .sign(signer.as_ref(), mime_type, &mut source, &mut dest)
+        .map_err(|err| format!("Failed to sign resized image: {err}"))?;
+
+    Ok(dest.into_inner())
+}
+
+fn processing_summary(resize_result: &ResizeResult, manifest_updated: bool) -> ProcessingSummary {
+    ProcessingSummary {
+        resized: resize_result.resized,
+        manifest_updated,
+        max_longest_edge: MAX_IMAGE_DIMENSION,
+        original: ProcessingDimensions {
+            width: resize_result.original_width,
+            height: resize_result.original_height,
+        },
+        output: ProcessingDimensions {
+            width: resize_result.output_width,
+            height: resize_result.output_height,
+        },
+    }
 }
 
 fn collect_manifest_lineage<'a>(reader: &'a Reader) -> ManifestLineage<'a> {
@@ -306,12 +608,12 @@ fn describe_source_type(source_type: &DigitalSourceType) -> String {
 }
 
 fn classify_capture_source(source_type: &DigitalSourceType) -> bool {
-    match source_type {
+    matches!(
+        source_type,
         DigitalSourceType::DigitalCapture
-        | DigitalSourceType::ComputationalCapture
-        | DigitalSourceType::CompositeCapture => true,
-        _ => false,
-    }
+            | DigitalSourceType::ComputationalCapture
+            | DigitalSourceType::CompositeCapture
+    )
 }
 
 fn is_edit_action(action_name: &str) -> bool {
@@ -725,7 +1027,27 @@ async fn handler(event: Request) -> Result<Response<Body>, Error> {
         Err(err) => return error_response(400, "Invalid upload", &err.to_string()),
     };
 
-    let result = match Reader::from_stream(&mime_type, Cursor::new(&image_bytes)) {
+    let resize_result = match resize_image_to_limit(&mime_type, &image_bytes) {
+        Ok(result) => result,
+        Err(detail) => return error_response(415, "Unsupported image", &detail),
+    };
+
+    let output_bytes = if resize_result.resized {
+        match sign_resized_image(&resize_result.mime_type, &image_bytes, &resize_result) {
+            Ok(bytes) => bytes,
+            Err(detail) => return error_response(500, "Unable to sign resized image", &detail),
+        }
+    } else {
+        resize_result.bytes.clone()
+    };
+
+    let processing = processing_summary(&resize_result, resize_result.resized);
+    let asset = AssetResponse {
+        mime_type: resize_result.mime_type.clone(),
+        base64: BASE64_STANDARD.encode(&output_bytes),
+    };
+
+    let result = match Reader::from_stream(&resize_result.mime_type, Cursor::new(&output_bytes)) {
         Ok(reader) => {
             let codes = validation_codes(&reader);
             let analysis = build_analysis(&reader);
@@ -737,18 +1059,22 @@ async fn handler(event: Request) -> Result<Response<Body>, Error> {
                 verdict,
                 analysis,
                 manifest,
+                processing,
+                asset,
             })?
         }
         Err(err) => serde_json::to_value(json!({
             "has_c2pa": false,
-                "verdict": {
-                    "origin_status": "unknown",
-                    "ai_status": "unknown",
-                    "manifest_trust": "none",
-                    "decision": "reject_unknown",
-                    "reasons": ["has_c2pa.false", err.to_string()],
-                },
+            "verdict": {
+                "origin_status": "unknown",
+                "ai_status": "unknown",
+                "manifest_trust": "none",
+                "decision": "reject_unknown",
+                "reasons": ["has_c2pa.false", err.to_string()],
+            },
             "reason": err.to_string(),
+            "processing": processing,
+            "asset": asset,
         }))?,
     };
 
@@ -757,6 +1083,7 @@ async fn handler(event: Request) -> Result<Response<Body>, Error> {
 
 #[tokio::main]
 async fn main() -> Result<(), Error> {
+    let _ = dotenvy::dotenv();
     tracing_subscriber::fmt().with_env_filter("info").init();
     run(service_fn(handler)).await
 }
@@ -764,6 +1091,7 @@ async fn main() -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ImageBuffer, Rgb};
 
     #[test]
     fn camera_capture_check_passes_for_digital_capture() {
@@ -806,6 +1134,36 @@ mod tests {
             &DigitalSourceType::TrainedAlgorithmicMedia
         ));
         assert!(!is_ai_source_type(&DigitalSourceType::DigitalCapture));
+    }
+
+    #[test]
+    fn resize_dimensions_are_limited_by_longest_edge() {
+        assert_eq!(
+            calculate_output_dimensions(4000, 3000, MAX_IMAGE_DIMENSION),
+            (1350, 1013)
+        );
+        assert_eq!(
+            calculate_output_dimensions(3000, 4000, MAX_IMAGE_DIMENSION),
+            (1013, 1350)
+        );
+    }
+
+    #[test]
+    fn resize_is_skipped_when_image_is_already_small_enough() {
+        let image = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(1200, 800, Rgb([0, 0, 0])));
+        let bytes = encode_image(&image, ImageFormat::Jpeg).expect("jpeg encoding should work");
+
+        let result = resize_image_to_limit("image/jpeg", &bytes).expect("resize should succeed");
+
+        assert!(!result.resized);
+        assert_eq!(result.output_width, 1200);
+        assert_eq!(result.output_height, 800);
+    }
+
+    #[test]
+    fn parse_signing_algorithm_accepts_case_insensitive_values() {
+        assert!(matches!(parse_signing_alg("ES256"), Ok(SigningAlg::Es256)));
+        assert!(matches!(parse_signing_alg("ps256"), Ok(SigningAlg::Ps256)));
     }
 
     fn test_analysis(

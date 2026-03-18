@@ -1,39 +1,78 @@
-# C2PA Test Lambda
+# C2PA Rust Lambda
 
-This project is a local C2PA inspection tool built as a Rust Lambda. You upload an image to the local Lambda endpoint, it reads the embedded C2PA manifest, and it returns:
+This repository contains a Rust AWS Lambda that accepts an uploaded image, reads its embedded C2PA manifest, and returns both the raw manifest data and a server-side provenance analysis.
 
-- the raw parsed manifest JSON
-- a manifest lineage summary
-- server-side provenance checks
+The Lambda currently does four things:
 
-There is also a small standalone HTML page for manual testing, but the important logic lives in the Lambda so the browser is only a client.
+- parses a multipart upload with a `file` field
+- attempts to read C2PA data from the uploaded asset
+- walks the manifest lineage from active manifest back to origin
+- returns analysis checks plus a policy-style verdict
 
-## What This Project Does
+## Current Repo Shape
 
-The Lambda accepts a multipart upload with a `file` field, reads the asset with the Rust `c2pa` crate, and returns a JSON response shaped roughly like this:
+- [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs): the Lambda entrypoint, upload handling, manifest analysis, verdict logic, and unit tests
+- [Cargo.toml](/Users/scottcook/Documents/side-projects/c2pa-rust-function/Cargo.toml): Rust package metadata, Lambda binary config, and dependencies
+- [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html): optional local-only browser client for manually testing the Lambda endpoint
+
+## Response Shape
+
+When C2PA data is present, the Lambda returns JSON with this structure:
 
 ```json
 {
   "has_c2pa": true,
+  "verdict": {
+    "origin_status": "camera_capture",
+    "ai_status": "none_detected",
+    "manifest_trust": "weak",
+    "decision": "accept_weak",
+    "reasons": [
+      "signingCredential.untrusted",
+      "origin.camera_capture",
+      "ai.none_detected"
+    ]
+  },
   "analysis": {
     "summary": {
-      "active_manifest_label": "...",
-      "origin_manifest_label": "...",
+      "active_manifest_label": "manifest.active",
+      "origin_manifest_label": "manifest.origin",
       "manifest_count": 2,
-      "manifest_lineage": ["active", "origin"]
+      "manifest_lineage": ["manifest.active", "manifest.origin"]
+    },
+    "credential": {
+      "issuer": null,
+      "common_name": null,
+      "cert_serial_number": null,
+      "signing_time": null,
+      "signature_valid": true,
+      "inside_validity": false,
+      "cert_expired": false,
+      "cert_trusted": false,
+      "timestamp_authority": null,
+      "timestamp_valid": false
     },
     "checks": [
       {
         "id": "captured_by_c2pa_device",
-        "status": "pass"
+        "label": "Captured by a C2PA camera/device",
+        "result": true,
+        "summary": "Origin manifest indicates camera capture.",
+        "details": {}
       },
       {
         "id": "has_edits",
-        "status": "fail"
+        "label": "Human edits detected in provenance",
+        "result": false,
+        "summary": "No edit actions were detected in the manifest lineage.",
+        "details": {}
       },
       {
-        "id": "has_edits_or_ai",
-        "status": "fail"
+        "id": "has_ai_operations",
+        "label": "AI operations detected in provenance",
+        "result": false,
+        "summary": "No AI-related operations were detected in the manifest lineage.",
+        "details": {}
       }
     ]
   },
@@ -41,21 +80,34 @@ The Lambda accepts a multipart upload with a `file` field, reads the asset with 
 }
 ```
 
-Today the Lambda performs three checks:
+When the uploaded file does not contain readable C2PA data, the Lambda still returns HTTP 200 with a JSON body containing `has_c2pa: false`, a rejecting verdict, and the parse error string.
 
-- `captured_by_c2pa_device`: looks at the origin manifest and checks whether the `c2pa.created` action declares a camera capture source type.
-- `has_edits`: looks across the manifest lineage for edit actions like `c2pa.edited`, `c2pa.cropped`, `c2pa.filtered`, `c2pa.redacted`, and similar.
-- `has_edits_or_ai`: looks for the same edit actions plus AI-related source types such as `trainedAlgorithmicMedia`, `algorithmicMedia`, `compositeSynthetic`, and related values.
+## What The Lambda Checks
 
-These checks are heuristics built by this project. They are not raw manifest fields.
+The analysis layer currently includes three checks:
 
-## Project Files
+- `captured_by_c2pa_device`: inspects the origin manifest's `c2pa.created` action and determines whether its `digitalSourceType` indicates camera capture
+- `has_edits`: looks across the manifest lineage for edit-style actions such as `c2pa.edited`, `c2pa.cropped`, `c2pa.filtered`, and similar operations
+- `has_ai_operations`: looks for AI-related source types declared in manifest actions
 
-- [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-test/src/main.rs): Lambda handler and provenance checks.
-- [index.html](/Users/scottcook/Documents/side-projects/c2pa-test/index.html): standalone upload UI for local testing.
-- [Cargo.toml](/Users/scottcook/Documents/side-projects/c2pa-test/Cargo.toml): Rust dependencies and Lambda binary config.
+These checks are project-defined heuristics built on top of the parsed C2PA data. They are not direct C2PA spec field names.
 
-## Running It Locally
+## Verdict Logic
+
+The Lambda also returns a top-level verdict derived from the analysis and C2PA validation status codes.
+
+Current verdict dimensions:
+
+- `origin_status`: `camera_capture`, `non_camera`, or `unknown`
+- `ai_status`: `none_detected`, `ai_edited`, `ai_generated`, or `unknown`
+- `manifest_trust`: `strong`, `weak`, `untrusted`, or `none`
+- `decision`: `accept_strong`, `accept_weak`, `reject_ai`, `reject_non_camera`, or `reject_unknown`
+
+Important note:
+
+The verdict is application policy, not a C2PA requirement. If this Lambda becomes your official policy enforcement service, keeping the verdict here is reasonable. If you later want this function to be a lower-level provenance inspector, the caller should own the final allow/reject decision and this Lambda should return evidence only.
+
+## Running Locally
 
 ### Prerequisites
 
@@ -64,26 +116,45 @@ These checks are heuristics built by this project. They are not raw manifest fie
 
 ### Start the local Lambda
 
+For local signing, copy `.env.example` to `.env` and point it at your PEM files.
+
 ```bash
+cp .env.example .env
 cargo lambda watch
 ```
 
-The local Lambda URL used by the browser page is:
+Local URL:
 
 ```text
 http://localhost:9000/lambda-url/bootstrap/
 ```
 
-### Option 1: Use the HTML page
-
-Open [index.html](/Users/scottcook/Documents/side-projects/c2pa-test/index.html) in a browser, choose an image, and inspect the JSON response.
-
-### Option 2: Use curl
+### Test with curl
 
 ```bash
 curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
   -F "file=@/absolute/path/to/image.jpg"
 ```
+
+### Local signing env vars
+
+The function automatically loads `.env` at startup in local development.
+
+Required for resize-and-sign flow:
+
+- `C2PA_SIGN_CERT_PATH`: path to a PEM file containing the signing certificate followed by any intermediates
+- `C2PA_SIGN_KEY_PATH`: path to the PEM private key for that signing cert
+
+Optional:
+
+- `C2PA_SIGN_ALG`: signing algorithm such as `es256` or `ps256`
+- `C2PA_TIMESTAMP_URL`: timestamp authority URL
+
+You can also provide the PEM contents directly with `C2PA_SIGN_CERT_PEM` and `C2PA_SIGN_KEY_PEM` instead of file paths.
+
+### Optional browser client
+
+If you want a quick manual upload UI during local development, open [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) in a browser and point it at the local Lambda URL above.
 
 ### Run tests
 
@@ -91,158 +162,8 @@ curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
 cargo test
 ```
 
-## How The Provenance Logic Works
+## Deployment Readiness Notes
 
-The Lambda tries to walk from the active manifest back to the origin manifest using parent ingredients. That gives a manifest lineage, which is then used for policy-style checks.
+Before first AWS deployment, this repo is already close to a minimal shape. The main remaining cleanup item is deciding whether [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) should stay in the repository as local QA tooling or move to a separate tools folder.
 
-High level flow:
-
-1. Parse the uploaded file and read the C2PA manifest.
-2. Find the active manifest.
-3. Follow parent ingredients to find the origin manifest.
-4. Read `c2pa.actions` assertions from the manifest chain.
-5. Classify capture, edits, and AI-related signals.
-
-Important distinction:
-
-- `manifest` in the response is the raw parsed C2PA data.
-- `analysis` in the response is this project’s interpretation layer.
-
-That means names like `edit_actions`, `flagged_actions`, and `created_action` are our output fields, not official C2PA manifest field names.
-
-## Authentication, Verification, And Approval Levels
-
-This project is useful for separating three related ideas:
-
-- Authentication: was the manifest cryptographically signed in a way the parser accepts?
-- Verification: what does the manifest actually say about origin, edits, and AI-related operations?
-- Approval: what does your application decide to accept, reject, or flag based on that evidence?
-
-The first two come from the C2PA data and validation path. The third is a product or policy decision.
-
-Below is the approval model reflected in your diagram.
-
-### 1. Accept: Strong provenance
-
-This is the strongest case.
-
-Signals:
-
-- origin manifest includes `c2pa.created`
-- origin `digitalSourceType` is a camera capture type
-- signing credential chains to a trusted certificate authority on your trusted C2PA trust list
-
-Examples:
-
-- Sony, Leica, Nikon, or another camera vendor whose signing cert is on your trust list
-
-Interpretation:
-
-- strong evidence of direct capture provenance
-- highest-confidence accept state
-
-### 2. Accept: Weaker provenance
-
-This is your current practical case for some real camera/device content.
-
-Signals:
-
-- origin manifest includes `c2pa.created`
-- origin `digitalSourceType` is a camera capture type
-- cryptographic validation succeeds
-- but the signing credential is not trusted by your configured trust list
-
-Example from your diagram:
-
-- Google-origin content where the signature is cryptographically valid, but `signingCredential.untrusted` is still present because that signer is not yet on the trust list you are using
-
-Interpretation:
-
-- likely authentic provenance
-- weaker trust posture than a trusted hardware/vendor signer
-- acceptable if your product wants to admit valid-but-not-yet-trusted signers
-
-### 3. Accept: Edited but human origin preserved
-
-This is a chained provenance case.
-
-Signals:
-
-- origin manifest still points to camera capture
-- later manifests record edits layered on top of that origin
-- edit actions are non-AI or otherwise allowed by policy
-
-Examples:
-
-- `c2pa.color_adjustments`
-- `c2pa.cropped`
-- `c2pa.filtered`
-- `c2pa.resized`
-
-Interpretation:
-
-- the file was edited, but provenance still preserves a human-captured origin
-- acceptable if your product allows post-processing while keeping human-origin status
-
-### 4. Reject: AI generated
-
-This is the hard reject case in your diagram.
-
-Signals:
-
-- the origin manifest’s `c2pa.created` action declares an AI/synthetic source type
-
-Examples:
-
-- `trainedAlgorithmicMedia`
-- `algorithmicMedia`
-- `compositeSynthetic`
-
-Interpretation:
-
-- origin is synthetic, not a real-world capture
-- should be rejected if your policy is "human camera capture only"
-
-### 5. Reject or Flag: No usable C2PA provenance
-
-This is the unknown-origin bucket.
-
-Signals:
-
-- `has_c2pa: false`
-- no manifest
-- manifest exists but there is no usable `c2pa.created` action
-- manifest chain is incomplete or not sufficient to determine origin
-
-Interpretation:
-
-- provenance is missing or inconclusive
-- you can either reject or send to manual review depending on product policy
-
-## Recommended Decision Model
-
-A practical policy for this repo is:
-
-1. Reject or flag files with no usable C2PA provenance.
-2. Hard reject files whose origin manifest indicates synthetic/AI generation.
-3. Accept camera-captured origin with trusted signer as strongest provenance.
-4. Optionally accept camera-captured origin with valid but untrusted signer as weaker provenance.
-5. Optionally accept edited files if the origin remains camera-captured and later changes are allowed by policy.
-
-## Important Caveats
-
-- This repo currently returns low-level checks, not a final policy verdict.
-- Trusted vs untrusted signer handling is described here as policy guidance; the current Lambda does not yet produce a final trust-tier classification.
-- Edit and AI detection are heuristic and based on declared C2PA actions and source types.
-- If a tool omits actions or uses incomplete manifests, the result may be `unknown` even if the asset was edited or AI-assisted.
-- Approval levels are application policy, not part of the C2PA spec itself.
-
-## Future Extensions
-
-Good next steps for this repo:
-
-- add a top-level policy verdict such as `accept_strong`, `accept_weaker`, `accept_edited`, `reject_ai`, or `flag_unknown`
-- add explicit signer trust reporting
-- distinguish origin-AI from edit-AI more clearly
-- show allowed edit classes versus disallowed edit classes
-- surface validation and trust-chain details alongside the manifest checks
+The actual Lambda logic lives in [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs). That is the file to treat as the production implementation.

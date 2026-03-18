@@ -138,17 +138,36 @@
       color: var(--muted);
     }
 
+    .preview-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1px;
+      background: var(--border);
+      border-bottom: 1px solid var(--border);
+    }
+
+    .preview-panel {
+      background:
+        linear-gradient(135deg, rgba(214, 141, 86, 0.12), rgba(143, 70, 31, 0.04)),
+        #fffaf1;
+    }
+
+    .preview-label {
+      padding: 0.85rem 1rem 0;
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--muted);
+    }
+
     .preview-shell {
       position: relative;
-      height: clamp(260px, 38vw, 420px);
+      height: clamp(220px, 32vw, 360px);
       width: 100%;
       display: grid;
       place-items: center;
       overflow: hidden;
-      background:
-        linear-gradient(135deg, rgba(214, 141, 86, 0.12), rgba(143, 70, 31, 0.04)),
-        #fffaf1;
-      border-bottom: 1px solid var(--border);
     }
 
     .preview-shell img {
@@ -197,6 +216,10 @@
         grid-template-columns: 1fr;
       }
 
+      .preview-grid {
+        grid-template-columns: 1fr;
+      }
+
       pre {
         min-height: 20rem;
       }
@@ -234,10 +257,24 @@
       </div>
 
       <div class="card">
-        <div class="preview-shell">
-          <img id="previewImage" alt="Selected upload preview" />
-          <div class="placeholder" id="previewPlaceholder">
-            Choose an image to preview it here before sending it to the Lambda server.
+        <div class="preview-grid">
+          <div class="preview-panel">
+            <div class="preview-label">Original Upload</div>
+            <div class="preview-shell">
+              <img id="previewImage" alt="Selected upload preview" />
+              <div class="placeholder" id="previewPlaceholder">
+                Choose an image to preview it here before sending it to the Lambda server.
+              </div>
+            </div>
+          </div>
+          <div class="preview-panel">
+            <div class="preview-label">Lambda Output</div>
+            <div class="preview-shell">
+              <img id="resultImage" alt="Processed image returned by the Lambda" />
+              <div class="placeholder" id="resultPlaceholder">
+                The processed image returned by the Lambda will appear here.
+              </div>
+            </div>
           </div>
         </div>
         <div class="card-inner">
@@ -261,6 +298,8 @@
     const submitButton = document.getElementById("submitButton");
     const previewImage = document.getElementById("previewImage");
     const previewPlaceholder = document.getElementById("previewPlaceholder");
+    const resultImage = document.getElementById("resultImage");
+    const resultPlaceholder = document.getElementById("resultPlaceholder");
     const fileMeta = document.getElementById("fileMeta");
     const status = document.getElementById("status");
     const responseOutput = document.getElementById("responseOutput");
@@ -310,9 +349,28 @@
       `;
     }
 
+    function clearResultImage() {
+      resultImage.style.display = "none";
+      resultImage.removeAttribute("src");
+      resultPlaceholder.style.display = "grid";
+    }
+
+    function showResultImage(asset) {
+      if (!asset?.mime_type || !asset?.base64) {
+        clearResultImage();
+        return false;
+      }
+
+      resultImage.src = `data:${asset.mime_type};base64,${asset.base64}`;
+      resultImage.style.display = "block";
+      resultPlaceholder.style.display = "none";
+      return true;
+    }
+
     fileInput.addEventListener("change", () => {
       const file = fileInput.files[0];
       showSelectedFile(file);
+      clearResultImage();
       status.textContent = file ? "Ready to upload." : "Waiting for an image.";
       responseOutput.textContent = "No response yet.";
     });
@@ -337,6 +395,7 @@
       submitButton.disabled = true;
       status.textContent = "Uploading image to local Lambda...";
       responseOutput.textContent = "Waiting for response...";
+      clearResultImage();
 
       try {
         const response = await fetch(endpoint, {
@@ -354,8 +413,11 @@
         }
 
         responseOutput.textContent = JSON.stringify(parsed, null, 2);
+        const showedResult = showResultImage(parsed.asset);
         status.textContent = response.ok
-          ? "Upload complete."
+          ? showedResult
+            ? "Upload complete. Processed image loaded."
+            : "Upload complete."
           : `Server returned ${response.status} ${response.statusText}.`;
       } catch (error) {
         responseOutput.textContent = JSON.stringify(
@@ -365,6 +427,7 @@
           null,
           2
         );
+        clearResultImage();
         status.textContent = "Request failed. Make sure cargo lambda watch is running.";
       } finally {
         submitButton.disabled = false;
