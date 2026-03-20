@@ -10,6 +10,7 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22"
 dotenvy = "0.15"
+fast_image_resize = { version = "6", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 c2pa = "0.78"
 lambda_http = "0.13"

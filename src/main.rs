@@ -6,15 +6,15 @@ use c2pa::{
     crypto::raw_signature::SigningAlg,
     Builder, Manifest, Reader,
 };
+use fast_image_resize::{self as fir, IntoImageView};
 use image::{
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
-    imageops::FilterType,
     DynamicImage, GenericImageView, ImageEncoder, ImageFormat,
 };
 use lambda_http::{http::Method, run, service_fn, Body, Error, Request, Response};
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
-use std::{collections::HashSet, env, fs, io::Cursor};
+use std::{collections::HashSet, env, fs, io::Cursor, time::Instant};
 
 type ManifestCheck = fn(&Reader, &ManifestLineage<'_>) -> AnalysisCheck;
 
@@ -364,7 +364,8 @@ fn resize_image_to_limit(mime_type: &str, image_bytes: &[u8]) -> Result<ResizeRe
         });
     }
 
-    let resized = decoded.resize_exact(output_width, output_height, FilterType::CatmullRom);
+    let resized = fast_resize_image(&decoded, output_width, output_height)
+        .map_err(|err| format!("Failed to resize image: {err}"))?;
     let bytes = encode_image(&resized, image_format)
         .map_err(|err| format!("Failed to encode resized image: {err}"))?;
 
@@ -401,6 +402,42 @@ fn encode_image(image: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, im
     }
 
     Ok(output)
+}
+
+fn fast_resize_image(
+    image: &DynamicImage,
+    output_width: u32,
+    output_height: u32,
+) -> Result<DynamicImage, String> {
+    use fir::{FilterType as FirFilterType, Resizer};
+
+    let src_image = match image.pixel_type() {
+        Some(_) => image.clone(),
+        None => DynamicImage::ImageRgba8(image.to_rgba8()),
+    };
+    let mut dst_image = match &src_image {
+        DynamicImage::ImageLuma8(_) => DynamicImage::new_luma8(output_width, output_height),
+        DynamicImage::ImageLumaA8(_) => DynamicImage::new_luma_a8(output_width, output_height),
+        DynamicImage::ImageRgb8(_) => DynamicImage::new_rgb8(output_width, output_height),
+        DynamicImage::ImageRgba8(_) => DynamicImage::new_rgba8(output_width, output_height),
+        DynamicImage::ImageLuma16(_) => DynamicImage::new_luma16(output_width, output_height),
+        DynamicImage::ImageLumaA16(_) => DynamicImage::new_luma_a16(output_width, output_height),
+        DynamicImage::ImageRgb16(_) => DynamicImage::new_rgb16(output_width, output_height),
+        DynamicImage::ImageRgba16(_) => DynamicImage::new_rgba16(output_width, output_height),
+        DynamicImage::ImageRgb32F(_) => DynamicImage::new_rgb32f(output_width, output_height),
+        DynamicImage::ImageRgba32F(_) => DynamicImage::new_rgba32f(output_width, output_height),
+        _ => DynamicImage::new_rgba8(output_width, output_height),
+    };
+
+    let mut resizer = Resizer::new();
+    let options = fir::ResizeOptions::new()
+        .resize_alg(fir::ResizeAlg::Convolution(FirFilterType::CatmullRom));
+
+    resizer
+        .resize(&src_image, &mut dst_image, &options)
+        .map_err(|err| err.to_string())?;
+
+    Ok(dst_image)
 }
 
 fn env_bytes(value_key: &str, path_key: &str) -> Result<Vec<u8>, String> {
@@ -1022,16 +1059,39 @@ async fn handler(event: Request) -> Result<Response<Body>, Error> {
         return json_response(204, String::new());
     }
 
+    let request_started_at = Instant::now();
+
+    let parse_started_at = Instant::now();
     let (mime_type, image_bytes) = match parse_uploaded_image(event).await {
         Ok(upload) => upload,
         Err(err) => return error_response(400, "Invalid upload", &err.to_string()),
     };
+    tracing::info!(
+        step = "parse_upload",
+        elapsed_ms = parse_started_at.elapsed().as_millis(),
+        mime_type = %mime_type,
+        input_bytes = image_bytes.len(),
+        "Completed request step"
+    );
 
+    let resize_started_at = Instant::now();
     let resize_result = match resize_image_to_limit(&mime_type, &image_bytes) {
         Ok(result) => result,
         Err(detail) => return error_response(415, "Unsupported image", &detail),
     };
+    tracing::info!(
+        step = "resize_image",
+        elapsed_ms = resize_started_at.elapsed().as_millis(),
+        resized = resize_result.resized,
+        original_width = resize_result.original_width,
+        original_height = resize_result.original_height,
+        output_width = resize_result.output_width,
+        output_height = resize_result.output_height,
+        output_bytes = resize_result.bytes.len(),
+        "Completed request step"
+    );
 
+    let sign_started_at = Instant::now();
     let output_bytes = if resize_result.resized {
         match sign_resized_image(&resize_result.mime_type, &image_bytes, &resize_result) {
             Ok(bytes) => bytes,
@@ -1040,13 +1100,28 @@ async fn handler(event: Request) -> Result<Response<Body>, Error> {
     } else {
         resize_result.bytes.clone()
     };
+    tracing::info!(
+        step = "sign_resized_output",
+        elapsed_ms = sign_started_at.elapsed().as_millis(),
+        skipped = !resize_result.resized,
+        output_bytes = output_bytes.len(),
+        "Completed request step"
+    );
 
+    let processing_started_at = Instant::now();
     let processing = processing_summary(&resize_result, resize_result.resized);
     let asset = AssetResponse {
         mime_type: resize_result.mime_type.clone(),
         base64: BASE64_STANDARD.encode(&output_bytes),
     };
+    tracing::info!(
+        step = "build_processing_response",
+        elapsed_ms = processing_started_at.elapsed().as_millis(),
+        asset_base64_len = asset.base64.len(),
+        "Completed request step"
+    );
 
+    let analyze_started_at = Instant::now();
     let result = match Reader::from_stream(&resize_result.mime_type, Cursor::new(&output_bytes)) {
         Ok(reader) => {
             let codes = validation_codes(&reader);
@@ -1077,8 +1152,23 @@ async fn handler(event: Request) -> Result<Response<Body>, Error> {
             "asset": asset,
         }))?,
     };
+    tracing::info!(
+        step = "analyze_output_manifest",
+        elapsed_ms = analyze_started_at.elapsed().as_millis(),
+        "Completed request step"
+    );
 
-    json_response(200, serde_json::to_string_pretty(&result)?)
+    let serialize_started_at = Instant::now();
+    let body = serde_json::to_string_pretty(&result)?;
+    tracing::info!(
+        step = "serialize_json_response",
+        elapsed_ms = serialize_started_at.elapsed().as_millis(),
+        response_bytes = body.len(),
+        total_elapsed_ms = request_started_at.elapsed().as_millis(),
+        "Completed request step"
+    );
+
+    json_response(200, body)
 }
 
 #[tokio::main]
