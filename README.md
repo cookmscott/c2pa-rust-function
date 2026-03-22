@@ -1,13 +1,15 @@
 # C2PA Rust Lambda
 
-This repository contains a Rust AWS Lambda that accepts an uploaded image, reads its embedded C2PA manifest, and returns both the raw manifest data and a server-side provenance analysis.
+This repository contains a Rust AWS Lambda that accepts an uploaded image, optionally resizes it, updates provenance, and returns both the raw manifest data and a server-side provenance analysis.
 
-The Lambda currently does four things:
+The Lambda currently does five things:
 
 - parses a multipart upload with a `file` field
+- resizes JPEG and PNG uploads so the longest edge stays within a configured limit
+- signs resized outputs with a new C2PA manifest action describing the resize
 - attempts to read C2PA data from the uploaded asset
 - walks the manifest lineage from active manifest back to origin
-- returns analysis checks plus a policy-style verdict
+- returns analysis checks, a policy-style verdict, and the processed image payload
 
 ## Current Repo Shape
 
@@ -136,6 +138,13 @@ curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
   -F "file=@/absolute/path/to/image.jpg"
 ```
 
+You can override the longest-side resize limit with the `long` query param:
+
+```bash
+curl -X POST "http://localhost:9000/lambda-url/bootstrap/?long=1080" \
+  -F "file=@/absolute/path/to/image.jpg"
+```
+
 ### Local signing env vars
 
 The function automatically loads `.env` at startup in local development.
@@ -154,7 +163,19 @@ You can also provide the PEM contents directly with `C2PA_SIGN_CERT_PEM` and `C2
 
 ### Optional browser client
 
-If you want a quick manual upload UI during local development, open [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) in a browser and point it at the local Lambda URL above.
+If you want a quick manual upload UI during local development, serve [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) from the repo root in a second terminal:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open:
+
+```text
+http://localhost:8000/index.html
+```
+
+The page is already prefilled with the local Lambda URL and now includes a `Longest Side` field that sends `?long=<value>` with the upload request.
 
 ### Run tests
 
@@ -162,8 +183,26 @@ If you want a quick manual upload UI during local development, open [index.html]
 cargo test
 ```
 
-## Deployment Readiness Notes
+## Deployment
 
-Before first AWS deployment, this repo is already close to a minimal shape. The main remaining cleanup item is deciding whether [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) should stay in the repository as local QA tooling or move to a separate tools folder.
+This project is currently deployed with Cargo Lambda.
+
+### AWS CLI setup
+
+AWS CLI is configured locally with an access key and secret.
+
+### Build
+
+```bash
+cargo lambda build --release --arm64
+```
+
+### Deploy
+
+```bash
+cargo lambda deploy --binary-name bootstrap c2pa-photo-upload
+```
+
+That command creates or updates the `c2pa-photo-upload` Lambda function.
 
 The actual Lambda logic lives in [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs). That is the file to treat as the production implementation.

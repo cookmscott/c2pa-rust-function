@@ -92,6 +92,13 @@
       background: #fffdf8;
     }
 
+    .control-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 160px;
+      gap: 0.9rem;
+      align-items: end;
+    }
+
     .uploader {
       display: grid;
       gap: 0.9rem;
@@ -216,6 +223,10 @@
         grid-template-columns: 1fr;
       }
 
+      .control-grid {
+        grid-template-columns: 1fr;
+      }
+
       .preview-grid {
         grid-template-columns: 1fr;
       }
@@ -236,13 +247,28 @@
     <section class="layout">
       <div class="card">
         <div class="card-inner">
-          <label class="field-label" for="endpoint">Lambda URL</label>
-          <input
-            class="endpoint"
-            id="endpoint"
-            type="url"
-            value="http://localhost:9000/lambda-url/bootstrap/"
-          />
+          <div class="control-grid">
+            <div>
+              <label class="field-label" for="endpoint">Lambda URL</label>
+              <input
+                class="endpoint"
+                id="endpoint"
+                type="url"
+                value="http://localhost:9000/lambda-url/bootstrap/"
+              />
+            </div>
+            <div>
+              <label class="field-label" for="longestEdge">Longest Side</label>
+              <input
+                class="endpoint"
+                id="longestEdge"
+                type="number"
+                min="1"
+                step="1"
+                value="1350"
+              />
+            </div>
+          </div>
 
           <div class="uploader">
             <div>
@@ -295,6 +321,7 @@
   <script>
     const fileInput = document.getElementById("fileInput");
     const endpointInput = document.getElementById("endpoint");
+    const longestEdgeInput = document.getElementById("longestEdge");
     const submitButton = document.getElementById("submitButton");
     const previewImage = document.getElementById("previewImage");
     const previewPlaceholder = document.getElementById("previewPlaceholder");
@@ -355,6 +382,19 @@
       resultPlaceholder.style.display = "grid";
     }
 
+    function buildRequestUrl(endpoint, longestEdgeValue) {
+      const url = new URL(endpoint);
+      const trimmedValue = longestEdgeValue.trim();
+
+      if (trimmedValue) {
+        url.searchParams.set("long", trimmedValue);
+      } else {
+        url.searchParams.delete("long");
+      }
+
+      return url.toString();
+    }
+
     function showResultImage(asset) {
       if (!asset?.mime_type || !asset?.base64) {
         clearResultImage();
@@ -378,6 +418,7 @@
     submitButton.addEventListener("click", async () => {
       const file = fileInput.files[0];
       const endpoint = endpointInput.value.trim();
+      const longestEdge = longestEdgeInput.value;
 
       if (!file) {
         status.textContent = "Choose an image first.";
@@ -398,7 +439,7 @@
       clearResultImage();
 
       try {
-        const response = await fetch(endpoint, {
+        const response = await fetch(buildRequestUrl(endpoint, longestEdge), {
           method: "POST",
           body: formData,
         });
