@@ -13,7 +13,11 @@ The Lambda currently does five things:
 
 ## Current Repo Shape
 
-- [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs): the Lambda entrypoint, upload handling, manifest analysis, verdict logic, and unit tests
+- [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs): the Lambda entrypoint, module wiring, shared image/C2PA helpers, and unit tests
+- [src/app.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/app.rs): request orchestration, response building, and handler flow
+- [src/auth.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/auth.rs): auth backends for Supabase JWT verification and local development
+- [src/storage.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/storage.rs): production persistence and the shared storage boundary
+- [src/local.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/local.rs): local filesystem persistence that avoids S3 and Supabase
 - [Cargo.toml](/Users/scottcook/Documents/side-projects/c2pa-rust-function/Cargo.toml): Rust package metadata, Lambda binary config, and dependencies
 - [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html): optional local-only browser client for manually testing the Lambda endpoint
 
@@ -118,10 +122,21 @@ The verdict is application policy, not a C2PA requirement. If this Lambda become
 
 ### Start the local Lambda
 
-For local signing, copy `.env.example` to `.env` and point it at your PEM files.
+For local development, copy `.env.example` to `.env`.
+
+Production-like local mode still uses your real S3 and Supabase configuration:
 
 ```bash
 cp .env.example .env
+cargo lambda watch
+```
+
+Fully local mode avoids external writes and stores outputs on disk instead:
+
+```bash
+cp .env.example .env
+echo 'APP_BACKEND=local' >> .env
+echo 'LOCAL_AUTH_TOKEN=local-dev-token' >> .env
 cargo lambda watch
 ```
 
@@ -135,6 +150,7 @@ http://localhost:9000/lambda-url/bootstrap/
 
 ```bash
 curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
+  -H "Authorization: Bearer <supabase-access-token-or-local-token>" \
   -F "file=@/absolute/path/to/image.jpg"
 ```
 
@@ -142,6 +158,7 @@ You can override the longest-side resize limit with the `long` query param:
 
 ```bash
 curl -X POST "http://localhost:9000/lambda-url/bootstrap/?long=1080" \
+  -H "Authorization: Bearer <supabase-access-token-or-local-token>" \
   -F "file=@/absolute/path/to/image.jpg"
 ```
 
@@ -149,12 +166,30 @@ curl -X POST "http://localhost:9000/lambda-url/bootstrap/?long=1080" \
 
 The function automatically loads `.env` at startup in local development.
 
-Required for resize-and-sign flow:
+Required in all modes:
 
 - `C2PA_SIGN_CERT_PATH`: path to a PEM file containing the signing certificate followed by any intermediates
 - `C2PA_SIGN_KEY_PATH`: path to the PEM private key for that signing cert
 
-Optional:
+- `APP_BACKEND`: `production` or `local` (defaults to `production`)
+
+Required for `APP_BACKEND=production`:
+
+- `S3_REGION`: AWS region for the target S3 bucket
+- `S3_BUCKET`: bucket name where processed images are uploaded
+- `SUPABASE_URL`: your Supabase project URL
+- `SUPABASE_SERVICE_ROLE_KEY`: service-role key used for the server-side inserts
+- `SUPABASE_JWT_SECRET`: JWT secret used to verify the caller's Bearer token
+
+Optional for `APP_BACKEND=local`:
+
+- `LOCAL_AUTH_TOKEN`: token the local auth backend accepts in the Bearer header
+- `LOCAL_USER_ID`: user id written into local records, defaults to `local-user`
+- `LOCAL_BASE_URL`: base URL used when returning local image URLs, defaults to `http://localhost:8000`
+- `LOCAL_PUBLIC_PATH_PREFIX`: URL path prefix for locally served files, defaults to `local-output`
+- `LOCAL_OUTPUT_DIR`: directory where local files and JSON records are written, defaults to `local-output`
+
+Other optional settings:
 
 - `C2PA_SIGN_ALG`: signing algorithm such as `es256` or `ps256`
 - `C2PA_TIMESTAMP_URL`: timestamp authority URL
@@ -175,7 +210,9 @@ Then open:
 http://localhost:8000/index.html
 ```
 
-The page is already prefilled with the local Lambda URL and now includes a `Longest Side` field that sends `?long=<value>` with the upload request.
+The page is already prefilled with the local Lambda URL and includes fields for `Longest Side` and an access token. The upload request sends `?long=<value>` plus `Authorization: Bearer <token>`.
+
+When `APP_BACKEND=local`, processed images and JSON records are written under `local-output/` by default. If you also serve the repo root with `python3 -m http.server 8000`, the returned `photo.storage_url` points at those local files so the browser preview still works.
 
 ### Run tests
 

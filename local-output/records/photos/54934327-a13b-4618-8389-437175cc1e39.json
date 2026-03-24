@@ -1,0 +1,16 @@
+{
+  "id": "54934327-a13b-4618-8389-437175cc1e39",
+  "user_id": "local-user",
+  "storage_url": "http://localhost:8000/local-output/photos/local-user/54934327-a13b-4618-8389-437175cc1e39.jpg",
+  "storage_key": "photos/local-user/54934327-a13b-4618-8389-437175cc1e39.jpg",
+  "storage_provider": "local",
+  "object_key": "photos/local-user/54934327-a13b-4618-8389-437175cc1e39.jpg",
+  "public_url": "http://localhost:8000/local-output/photos/local-user/54934327-a13b-4618-8389-437175cc1e39.jpg",
+  "signed_url": null,
+  "file_ext": "jpg",
+  "width": 1592,
+  "height": 1990,
+  "title": "Cook_Scott_Moke_Exposed_DC.jpg",
+  "is_public": true,
+  "status": "ready"
+}

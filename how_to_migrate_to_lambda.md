@@ -104,7 +104,7 @@ Now add the S3 permission:
         "s3:PutObject",
         "s3:DeleteObject"
       ],
-      "Resource": "arn:aws:s3:::yourapp-photos/*"
+      "Resource": "arn:aws:s3:::proof-in-bio-photos/*"
     }
   ]
 }

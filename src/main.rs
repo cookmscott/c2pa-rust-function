@@ -1,25 +1,27 @@
-use aws_config::BehaviorVersion;
-use aws_sdk_s3::{config::Region, primitives::ByteStream, Client as S3Client};
+mod app;
+mod auth;
+mod local;
+mod storage;
+
+use app::{handler, AppState};
+use auth::AuthService;
 use bytes::Bytes;
-use chrono::Utc;
 use c2pa::{
     assertions::{c2pa_action, Action, Actions, DigitalSourceType},
     create_signer,
     crypto::raw_signature::SigningAlg,
-    Builder, Manifest, Reader,
+    Builder, EphemeralSigner, Manifest, Reader,
 };
 use fast_image_resize::{self as fir, IntoImageView};
 use image::{
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
     DynamicImage, GenericImageView, ImageEncoder, ImageFormat,
 };
-use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
-use lambda_http::{http::Method, run, service_fn, Body, Error, Request, Response};
-use reqwest::Client as HttpClient;
+use lambda_http::{run, service_fn, Body, Error, Request};
 use serde::{Serialize, Serializer};
 use serde_json::{json, Value};
-use std::{collections::HashSet, env, fs, io::Cursor, time::Instant};
-use uuid::Uuid;
+use std::{collections::HashSet, env, fs, io::Cursor};
+use storage::StorageService;
 
 type ManifestCheck = fn(&Reader, &ManifestLineage<'_>) -> AnalysisCheck;
 
@@ -30,7 +32,7 @@ const CHECKS: [ManifestCheck; 3] = [
 ];
 
 const MAX_IMAGE_DIMENSION: u32 = 1350;
-const JPEG_QUALITY: u8 = 90;
+const JPEG_QUALITY: u8 = 80;
 const CLAIM_GENERATOR_NAME: &str = "c2pa-rust-function";
 const ORIGINAL_INGREDIENT_LABEL: &str = "original-upload";
 
@@ -136,7 +138,7 @@ struct ProcessingDimensions {
 struct ProcessingSummary {
     resized: bool,
     manifest_updated: bool,
-    max_longest_edge: u32,
+    max_longest_edge: Option<u32>,
     original: ProcessingDimensions,
     output: ProcessingDimensions,
 }
@@ -188,12 +190,6 @@ struct SignerConfig {
     private_key: Vec<u8>,
     algorithm: SigningAlg,
     timestamp_url: Option<String>,
-}
-
-#[derive(Clone)]
-struct AppState {
-    s3_client: S3Client,
-    http_client: HttpClient,
 }
 
 impl Serialize for TrustTier {
@@ -260,114 +256,7 @@ impl Serialize for Decision {
     }
 }
 
-fn json_response(status: u16, body: String) -> Result<Response<Body>, Error> {
-    Ok(Response::builder()
-        .status(status)
-        .header("content-type", "application/json")
-        .header("access-control-allow-origin", "*")
-        .header("access-control-allow-methods", "POST, OPTIONS")
-        .header("access-control-allow-headers", "authorization, content-type")
-        .body(body.into())?)
-}
-
-fn error_response(status: u16, title: &str, detail: &str) -> Result<Response<Body>, Error> {
-    json_response(
-        status,
-        serde_json::to_string_pretty(&json!({
-            "title": title,
-            "detail": detail,
-        }))?,
-    )
-}
-
-fn bearer_token_from_request(request: &Request) -> Result<&str, String> {
-    let auth_header = request
-        .headers()
-        .get("authorization")
-        .and_then(|value| value.to_str().ok())
-        .unwrap_or("");
-
-    auth_header
-        .strip_prefix("Bearer ")
-        .ok_or_else(|| "Missing Bearer token".to_string())
-}
-
-fn verify_supabase_jwt(request: &Request) -> Result<String, String> {
-    let token = bearer_token_from_request(request)?;
-    let jwt_secret = env::var("SUPABASE_JWT_SECRET")
-        .map_err(|_| "Missing environment variable `SUPABASE_JWT_SECRET`.".to_string())?;
-
-    let mut validation = Validation::new(Algorithm::HS256);
-    validation.validate_aud = false;
-
-    let token_data = decode::<Value>(
-        token,
-        &DecodingKey::from_secret(jwt_secret.as_bytes()),
-        &validation,
-    )
-    .map_err(|_| "Invalid token".to_string())?;
-
-    token_data.claims["sub"]
-        .as_str()
-        .map(ToOwned::to_owned)
-        .ok_or_else(|| "No `sub` claim found in token".to_string())
-}
-
-async fn s3_client_from_env() -> Result<S3Client, String> {
-    let region = env::var("S3_REGION")
-        .map_err(|_| "Missing environment variable `S3_REGION`.".to_string())?;
-    let config = aws_config::defaults(BehaviorVersion::latest())
-        .region(Region::new(region))
-        .load()
-        .await;
-
-    Ok(S3Client::new(&config))
-}
-
-fn public_object_url(bucket: &str, region: &str, object_key: &str) -> String {
-    if region == "us-east-1" {
-        format!("https://{bucket}.s3.amazonaws.com/{object_key}")
-    } else {
-        format!("https://{bucket}.s3.{region}.amazonaws.com/{object_key}")
-    }
-}
-
-async fn insert_supabase_row(
-    http_client: &HttpClient,
-    supabase_url: &str,
-    service_role_key: &str,
-    table: &str,
-    payload: &Value,
-    prefer: Option<&str>,
-) -> Result<reqwest::Response, reqwest::Error> {
-    let mut request = http_client
-        .post(format!("{supabase_url}/rest/v1/{table}"))
-        .header("apikey", service_role_key)
-        .header("Authorization", format!("Bearer {service_role_key}"))
-        .header("Content-Type", "application/json");
-
-    if let Some(prefer_header) = prefer {
-        request = request.header("Prefer", prefer_header);
-    }
-
-    request.json(payload).send().await
-}
-
-async fn delete_supabase_photo(
-    http_client: &HttpClient,
-    supabase_url: &str,
-    service_role_key: &str,
-    photo_id: &str,
-) {
-    let _ = http_client
-        .delete(format!("{supabase_url}/rest/v1/photos?id=eq.{photo_id}"))
-        .header("apikey", service_role_key)
-        .header("Authorization", format!("Bearer {service_role_key}"))
-        .send()
-        .await;
-}
-
-async fn parse_uploaded_image(event: Request) -> Result<(String, Vec<u8>), Error> {
+async fn parse_uploaded_image(event: Request) -> Result<(String, Option<String>, Vec<u8>), Error> {
     let content_type = event
         .headers()
         .get("content-type")
@@ -389,6 +278,7 @@ async fn parse_uploaded_image(event: Request) -> Result<(String, Vec<u8>), Error
 
     let mut image_bytes = Vec::new();
     let mut mime_type = "image/jpeg".to_string();
+    let mut file_name = None;
 
     while let Some(field) = multipart.next_field().await? {
         if field.name() == Some("file") {
@@ -396,6 +286,7 @@ async fn parse_uploaded_image(event: Request) -> Result<(String, Vec<u8>), Error
                 .content_type()
                 .map(|m| normalize_image_mime_type(m.as_ref()))
                 .unwrap_or_else(|| "image/jpeg".to_string());
+            file_name = field.file_name().map(ToOwned::to_owned);
             image_bytes = field.bytes().await?.to_vec();
         }
     }
@@ -404,7 +295,7 @@ async fn parse_uploaded_image(event: Request) -> Result<(String, Vec<u8>), Error
         return Err("No 'file' field found in multipart body".into());
     }
 
-    Ok((mime_type, image_bytes))
+    Ok((mime_type, file_name, image_bytes))
 }
 
 fn normalize_image_mime_type(mime_type: &str) -> String {
@@ -553,7 +444,7 @@ fn env_bytes(value_key: &str, path_key: &str) -> Result<Vec<u8>, String> {
             ));
         }
 
-        return Ok(value.into_bytes());
+        return Ok(normalize_env_pem(&value).into_bytes());
     }
 
     if let Ok(path) = env::var(path_key) {
@@ -570,6 +461,17 @@ fn env_bytes(value_key: &str, path_key: &str) -> Result<Vec<u8>, String> {
     Err(format!(
         "Missing signing credentials. Set `{value_key}` or `{path_key}`."
     ))
+}
+
+fn normalize_env_pem(value: &str) -> String {
+    let trimmed = value.trim();
+    let unquoted = trimmed
+        .strip_prefix('"')
+        .and_then(|inner| inner.strip_suffix('"'))
+        .or_else(|| trimmed.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')))
+        .unwrap_or(trimmed);
+
+    unquoted.replace("\\n", "\n").replace("\r\n", "\n")
 }
 
 fn parse_signing_alg(value: &str) -> Result<SigningAlg, String> {
@@ -607,21 +509,53 @@ fn signer_config_from_env() -> Result<SignerConfig, String> {
     })
 }
 
+fn configured_signer_from_env() -> Result<c2pa::BoxedSigner, String> {
+    let signer_config = signer_config_from_env()?;
+    create_signer::from_keys(
+        &signer_config.cert_chain,
+        &signer_config.private_key,
+        signer_config.algorithm,
+        signer_config.timestamp_url,
+    )
+    .map_err(|err| format!("Failed to create C2PA signer: {err}"))
+}
+
+fn resize_manifest_actions(resized: &ResizeResult, max_dimension: u32) -> [Value; 2] {
+    [
+        json!({
+            "action": c2pa_action::OPENED,
+            "parameters": {
+                "ingredientIds": [ORIGINAL_INGREDIENT_LABEL],
+            }
+        }),
+        json!({
+            "action": c2pa_action::RESIZED,
+            "parameters": {
+                "ingredientIds": [ORIGINAL_INGREDIENT_LABEL],
+                "from": {
+                    "width": resized.original_width,
+                    "height": resized.original_height,
+                },
+                "to": {
+                    "width": resized.output_width,
+                    "height": resized.output_height,
+                },
+                "longestEdgeLimit": max_dimension,
+            },
+            "softwareAgent": {
+                "name": CLAIM_GENERATOR_NAME,
+                "version": env!("CARGO_PKG_VERSION"),
+            }
+        }),
+    ]
+}
+
 fn sign_resized_image(
     mime_type: &str,
     original_bytes: &[u8],
     resized: &ResizeResult,
     max_dimension: u32,
 ) -> Result<Vec<u8>, String> {
-    let signer_config = signer_config_from_env()?;
-    let signer = create_signer::from_keys(
-        &signer_config.cert_chain,
-        &signer_config.private_key,
-        signer_config.algorithm,
-        signer_config.timestamp_url,
-    )
-    .map_err(|err| format!("Failed to create C2PA signer: {err}"))?;
-
     let definition = json!({
         "title": "Resized image",
         "format": mime_type,
@@ -650,34 +584,30 @@ fn sign_resized_image(
         )
         .map_err(|err| format!("Failed to add original upload as ingredient: {err}"))?;
 
-    builder
-        .add_action(json!({
-            "action": c2pa_action::RESIZED,
-            "parameters": {
-                "ingredientIds": [ORIGINAL_INGREDIENT_LABEL],
-                "from": {
-                    "width": resized.original_width,
-                    "height": resized.original_height,
-                },
-                "to": {
-                    "width": resized.output_width,
-                    "height": resized.output_height,
-                },
-                "longestEdgeLimit": max_dimension,
-            },
-            "softwareAgent": {
-                "name": CLAIM_GENERATOR_NAME,
-                "version": env!("CARGO_PKG_VERSION"),
-            }
-        }))
-        .map_err(|err| format!("Failed to add resize action to manifest: {err}"))?;
+    for action in resize_manifest_actions(resized, max_dimension) {
+        builder
+            .add_action(action)
+            .map_err(|err| format!("Failed to add manifest action to resized image: {err}"))?;
+    }
 
     let mut source = Cursor::new(resized.bytes.as_slice());
     let mut dest = Cursor::new(Vec::new());
+    let app_backend = env::var("APP_BACKEND")
+        .ok()
+        .map(|value| value.trim().to_ascii_lowercase());
 
-    builder
-        .sign(signer.as_ref(), mime_type, &mut source, &mut dest)
-        .map_err(|err| format!("Failed to sign resized image: {err}"))?;
+    if matches!(app_backend.as_deref(), Some("local")) {
+        let signer = EphemeralSigner::new("c2pa-rust-function.local")
+            .map_err(|err| format!("Failed to create local C2PA signer: {err}"))?;
+        builder
+            .sign(&signer, mime_type, &mut source, &mut dest)
+            .map_err(|err| format!("Failed to sign resized image: {err}"))?;
+    } else {
+        let signer = configured_signer_from_env()?;
+        builder
+            .sign(signer.as_ref(), mime_type, &mut source, &mut dest)
+            .map_err(|err| format!("Failed to sign resized image: {err}"))?;
+    }
 
     Ok(dest.into_inner())
 }
@@ -685,7 +615,7 @@ fn sign_resized_image(
 fn processing_summary(
     resize_result: &ResizeResult,
     manifest_updated: bool,
-    max_dimension: u32,
+    max_dimension: Option<u32>,
 ) -> ProcessingSummary {
     ProcessingSummary {
         resized: resize_result.resized,
@@ -702,25 +632,25 @@ fn processing_summary(
     }
 }
 
-fn requested_max_dimension(request: &Request) -> Result<u32, String> {
+fn requested_max_dimension(request: &Request) -> Result<Option<u32>, String> {
     let query = request.uri().query().unwrap_or("");
     for pair in query.split('&') {
         if let Some((key, value)) = pair.split_once('=') {
-            if key == "long" {
+            if key == "longest" {
                 let parsed = value.parse::<u32>().map_err(|_| {
-                    format!("Invalid `long` query parameter `{value}`. Use a positive integer.")
+                    format!("Invalid `longest` query parameter `{value}`. Use a positive integer.")
                 })?;
                 if parsed == 0 {
                     return Err(
-                        "Invalid `long` query parameter `0`. Use a positive integer.".to_string(),
+                        "Invalid `longest` query parameter `0`. Use a positive integer.".to_string(),
                     );
                 }
-                return Ok(parsed);
+                return Ok(Some(parsed));
             }
         }
     }
 
-    Ok(MAX_IMAGE_DIMENSION)
+    Ok(None)
 }
 
 fn collect_manifest_lineage<'a>(reader: &'a Reader) -> ManifestLineage<'a> {
@@ -1185,337 +1115,16 @@ fn build_verdict(has_c2pa: bool, analysis: &ManifestAnalysis, codes: &[String]) 
     }
 }
 
-async fn handler(event: Request, app_state: AppState) -> Result<Response<Body>, Error> {
-    if event.method() == Method::OPTIONS {
-        return json_response(204, String::new());
-    }
-
-    let auth_started_at = Instant::now();
-    let user_id = match verify_supabase_jwt(&event) {
-        Ok(user_id) => user_id,
-        Err(detail) => return error_response(401, "Unauthorized", &detail),
-    };
-    tracing::info!(
-        step = "verify_supabase_jwt",
-        elapsed_ms = auth_started_at.elapsed().as_millis(),
-        user_id = %user_id,
-        "Completed request step"
-    );
-
-    let max_dimension = match requested_max_dimension(&event) {
-        Ok(value) => value,
-        Err(detail) => return error_response(400, "Invalid query parameter", &detail),
-    };
-
-    let request_started_at = Instant::now();
-
-    let parse_started_at = Instant::now();
-    let (mime_type, image_bytes) = match parse_uploaded_image(event).await {
-        Ok(upload) => upload,
-        Err(err) => return error_response(400, "Invalid upload", &err.to_string()),
-    };
-    tracing::info!(
-        step = "parse_upload",
-        elapsed_ms = parse_started_at.elapsed().as_millis(),
-        mime_type = %mime_type,
-        input_bytes = image_bytes.len(),
-        "Completed request step"
-    );
-
-    let resize_started_at = Instant::now();
-    let resize_result = match resize_image_to_limit(&mime_type, &image_bytes, max_dimension) {
-        Ok(result) => result,
-        Err(detail) => return error_response(415, "Unsupported image", &detail),
-    };
-    tracing::info!(
-        step = "resize_image",
-        elapsed_ms = resize_started_at.elapsed().as_millis(),
-        resized = resize_result.resized,
-        original_width = resize_result.original_width,
-        original_height = resize_result.original_height,
-        output_width = resize_result.output_width,
-        output_height = resize_result.output_height,
-        max_longest_edge = max_dimension,
-        output_bytes = resize_result.bytes.len(),
-        "Completed request step"
-    );
-
-    let sign_started_at = Instant::now();
-    let output_bytes = if resize_result.resized {
-        match sign_resized_image(
-            &resize_result.mime_type,
-            &image_bytes,
-            &resize_result,
-            max_dimension,
-        ) {
-            Ok(bytes) => bytes,
-            Err(detail) => return error_response(500, "Unable to sign resized image", &detail),
-        }
-    } else {
-        resize_result.bytes.clone()
-    };
-    tracing::info!(
-        step = "sign_resized_output",
-        elapsed_ms = sign_started_at.elapsed().as_millis(),
-        skipped = !resize_result.resized,
-        output_bytes = output_bytes.len(),
-        "Completed request step"
-    );
-
-    let processing_started_at = Instant::now();
-    let processing = processing_summary(&resize_result, resize_result.resized, max_dimension);
-    tracing::info!(
-        step = "build_processing_response",
-        elapsed_ms = processing_started_at.elapsed().as_millis(),
-        output_bytes = output_bytes.len(),
-        "Completed request step"
-    );
-
-    let analyze_started_at = Instant::now();
-    let (has_c2pa, verdict, analysis, manifest, reason) =
-        match Reader::from_stream(&resize_result.mime_type, Cursor::new(&output_bytes)) {
-            Ok(reader) => {
-                let codes = validation_codes(&reader);
-                let analysis = build_analysis(&reader);
-                let verdict = build_verdict(true, &analysis, &codes);
-                let manifest = serde_json::from_str::<Value>(&reader.json()).ok();
-
-                (true, verdict, Some(analysis), manifest, None)
-            }
-            Err(err) => (
-                false,
-                Verdict {
-                    origin_status: OriginStatus::Unknown,
-                    ai_status: AiStatus::Unknown,
-                    manifest_trust: TrustTier::None,
-                    decision: Decision::RejectUnknown,
-                    reasons: vec!["has_c2pa.false".to_string(), err.to_string()],
-                },
-                None,
-                None,
-                Some(err.to_string()),
-            ),
-        };
-    tracing::info!(
-        step = "analyze_output_manifest",
-        elapsed_ms = analyze_started_at.elapsed().as_millis(),
-        has_c2pa,
-        "Completed request step"
-    );
-
-    let upload_started_at = Instant::now();
-    let bucket = match env::var("S3_BUCKET") {
-        Ok(value) => value,
-        Err(_) => return error_response(500, "Server misconfigured", "Missing environment variable `S3_BUCKET`."),
-    };
-    let region = match env::var("S3_REGION") {
-        Ok(value) => value,
-        Err(_) => return error_response(500, "Server misconfigured", "Missing environment variable `S3_REGION`."),
-    };
-    let photo_id = Uuid::new_v4().to_string();
-    let file_ext = if resize_result.mime_type == "image/png" {
-        "png"
-    } else {
-        "jpg"
-    };
-    let object_key = format!("{user_id}/{photo_id}.{file_ext}");
-    if let Err(err) = app_state
-        .s3_client
-        .put_object()
-        .bucket(&bucket)
-        .key(&object_key)
-        .body(ByteStream::from(output_bytes.clone()))
-        .content_type(&resize_result.mime_type)
-        .send()
-        .await
-    {
-        return error_response(
-            500,
-            "Unable to upload processed image",
-            &err.to_string(),
-        );
-    }
-    let public_url = public_object_url(&bucket, &region, &object_key);
-    tracing::info!(
-        step = "upload_processed_image",
-        elapsed_ms = upload_started_at.elapsed().as_millis(),
-        bucket = %bucket,
-        object_key = %object_key,
-        "Completed request step"
-    );
-
-    let db_started_at = Instant::now();
-    let supabase_url = match env::var("SUPABASE_URL") {
-        Ok(value) => value,
-        Err(_) => return error_response(500, "Server misconfigured", "Missing environment variable `SUPABASE_URL`."),
-    };
-    let service_role_key = match env::var("SUPABASE_SERVICE_ROLE_KEY") {
-        Ok(value) => value,
-        Err(_) => return error_response(500, "Server misconfigured", "Missing environment variable `SUPABASE_SERVICE_ROLE_KEY`."),
-    };
-    let photo_row = json!({
-        "id": photo_id,
-        "user_id": user_id,
-        "storage_url": public_url,
-        "storage_key": object_key,
-        "storage_provider": "s3",
-        "file_ext": file_ext,
-        "width": resize_result.original_width,
-        "height": resize_result.original_height,
-        "title": "uploaded photo",
-        "is_public": true,
-        "status": "ready",
-    });
-
-    let photo_resp = match insert_supabase_row(
-        &app_state.http_client,
-        &supabase_url,
-        &service_role_key,
-        "photos",
-        &photo_row,
-        Some("return=representation"),
-    )
-    .await
-    {
-        Ok(response) => response,
-        Err(err) => {
-            let _ = app_state
-                .s3_client
-                .delete_object()
-                .bucket(&bucket)
-                .key(&object_key)
-                .send()
-                .await;
-            return error_response(500, "DB insert failed", &format!("photos insert request failed: {err}"));
-        }
-    };
-
-    if !photo_resp.status().is_success() {
-        let detail = photo_resp
-            .text()
-            .await
-            .unwrap_or_else(|_| "photos insert failed".to_string());
-        let _ = app_state
-            .s3_client
-            .delete_object()
-            .bucket(&bucket)
-            .key(&object_key)
-            .send()
-            .await;
-        return error_response(500, "DB insert failed", &detail);
-    }
-
-    let c2pa_verified = matches!(verdict.decision, Decision::AcceptStrong | Decision::AcceptWeak);
-    let metadata_row = json!({
-        "photo_id": photo_id,
-        "file_size": image_bytes.len(),
-        "mime_type": resize_result.mime_type,
-        "c2pa_manifest": manifest,
-        "c2pa_verified": c2pa_verified,
-        "c2pa_verified_at": c2pa_verified.then(|| Utc::now().to_rfc3339()),
-        "has_ai": matches!(verdict.ai_status, AiStatus::AiEdited | AiStatus::AiGenerated),
-        "origin_status": verdict.origin_status,
-        "ai_status": verdict.ai_status,
-        "manifest_trust": verdict.manifest_trust,
-        "decision": verdict.decision,
-        "reasons": verdict.reasons,
-    });
-
-    let metadata_resp = match insert_supabase_row(
-        &app_state.http_client,
-        &supabase_url,
-        &service_role_key,
-        "photos_metadata",
-        &metadata_row,
-        None,
-    )
-    .await
-    {
-        Ok(response) => response,
-        Err(err) => {
-            delete_supabase_photo(
-                &app_state.http_client,
-                &supabase_url,
-                &service_role_key,
-                &photo_id,
-            )
-            .await;
-            let _ = app_state
-                .s3_client
-                .delete_object()
-                .bucket(&bucket)
-                .key(&object_key)
-                .send()
-                .await;
-            return error_response(500, "DB insert failed", &format!("metadata insert request failed: {err}"));
-        }
-    };
-
-    if !metadata_resp.status().is_success() {
-        let detail = metadata_resp
-            .text()
-            .await
-            .unwrap_or_else(|_| "metadata insert failed".to_string());
-        delete_supabase_photo(
-            &app_state.http_client,
-            &supabase_url,
-            &service_role_key,
-            &photo_id,
-        )
-        .await;
-        let _ = app_state
-            .s3_client
-            .delete_object()
-            .bucket(&bucket)
-            .key(&object_key)
-            .send()
-            .await;
-        return error_response(500, "DB insert failed", &detail);
-    }
-    tracing::info!(
-        step = "persist_photo_records",
-        elapsed_ms = db_started_at.elapsed().as_millis(),
-        photo_id = %photo_id,
-        "Completed request step"
-    );
-
-    let serialize_started_at = Instant::now();
-    let body = serde_json::to_string_pretty(&AnalysisResponse {
-        has_c2pa,
-        verdict,
-        analysis,
-        manifest: metadata_row.get("c2pa_manifest").cloned(),
-        reason,
-        processing,
-        photo: PhotoResponse {
-            id: photo_id,
-            storage_url: public_url,
-            width: resize_result.output_width,
-            height: resize_result.output_height,
-        },
-    })?;
-    tracing::info!(
-        step = "serialize_json_response",
-        elapsed_ms = serialize_started_at.elapsed().as_millis(),
-        response_bytes = body.len(),
-        total_elapsed_ms = request_started_at.elapsed().as_millis(),
-        "Completed request step"
-    );
-
-    json_response(200, body)
-}
-
 #[tokio::main]
 async fn main() -> Result<(), Error> {
     let _ = dotenvy::dotenv();
     tracing_subscriber::fmt().with_env_filter("info").init();
 
-    let s3_client = s3_client_from_env()
-        .await
-        .map_err(|detail| -> Error { detail.into() })?;
     let app_state = AppState {
-        s3_client,
-        http_client: HttpClient::new(),
+        auth: AuthService::from_env().map_err(|detail| -> Error { detail.into() })?,
+        storage: StorageService::from_env()
+            .await
+            .map_err(|detail| -> Error { detail.into() })?,
     };
 
     run(service_fn(move |event| {
@@ -1599,32 +1208,104 @@ mod tests {
     }
 
     #[test]
-    fn parse_requested_max_dimension_uses_default_when_missing() {
+    fn parse_requested_max_dimension_returns_none_when_missing() {
         let request = lambda_http::http::Request::builder()
             .uri("http://localhost/test")
             .body(lambda_http::Body::Empty)
             .expect("request should build");
 
-        assert_eq!(
-            requested_max_dimension(&request).unwrap(),
-            MAX_IMAGE_DIMENSION
-        );
+        assert_eq!(requested_max_dimension(&request).unwrap(), None);
     }
 
     #[test]
-    fn parse_requested_max_dimension_reads_long_query_param() {
+    fn parse_requested_max_dimension_reads_longest_query_param() {
         let request = lambda_http::http::Request::builder()
-            .uri("http://localhost/test?long=1080")
+            .uri("http://localhost/test?longest=1080")
             .body(lambda_http::Body::Empty)
             .expect("request should build");
 
-        assert_eq!(requested_max_dimension(&request).unwrap(), 1080);
+        assert_eq!(requested_max_dimension(&request).unwrap(), Some(1080));
     }
 
     #[test]
     fn parse_signing_algorithm_accepts_case_insensitive_values() {
         assert!(matches!(parse_signing_alg("ES256"), Ok(SigningAlg::Es256)));
         assert!(matches!(parse_signing_alg("ps256"), Ok(SigningAlg::Ps256)));
+    }
+
+    #[test]
+    fn resize_manifest_starts_with_opened_before_resized() {
+        let resized = ResizeResult {
+            mime_type: "image/jpeg".to_string(),
+            bytes: vec![],
+            resized: true,
+            original_width: 3072,
+            original_height: 4080,
+            output_width: 1016,
+            output_height: 1350,
+        };
+
+        let actions = resize_manifest_actions(&resized, MAX_IMAGE_DIMENSION);
+
+        assert_eq!(actions[0]["action"], c2pa_action::OPENED);
+        assert_eq!(actions[1]["action"], c2pa_action::RESIZED);
+        assert_eq!(
+            actions[0]["parameters"]["ingredientIds"][0],
+            ORIGINAL_INGREDIENT_LABEL
+        );
+    }
+
+    #[test]
+    fn local_backend_signer_self_verifies() {
+        let image = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(2000, 1500, Rgb([0, 0, 0])));
+        let original_bytes = encode_image(&image, ImageFormat::Jpeg).expect("jpeg encoding should work");
+        let resized =
+            resize_image_to_limit("image/jpeg", &original_bytes, MAX_IMAGE_DIMENSION).expect("resize should succeed");
+
+        let definition = json!({
+            "title": "Resized image",
+            "format": "image/jpeg",
+            "claim_generator_info": [
+                {
+                    "name": CLAIM_GENERATOR_NAME,
+                    "version": env!("CARGO_PKG_VERSION"),
+                }
+            ]
+        })
+        .to_string();
+
+        let mut builder = Builder::from_json(&definition).expect("builder should parse");
+        builder
+            .add_ingredient_from_stream(
+                json!({
+                    "title": "Original upload",
+                    "relationship": "parentOf",
+                    "label": ORIGINAL_INGREDIENT_LABEL,
+                })
+                .to_string(),
+                "image/jpeg",
+                &mut Cursor::new(&original_bytes),
+            )
+            .expect("ingredient should be added");
+
+        for action in resize_manifest_actions(&resized, MAX_IMAGE_DIMENSION) {
+            builder.add_action(action).expect("action should be added");
+        }
+
+        let signer = EphemeralSigner::new("c2pa-rust-function.local").expect("ephemeral signer should build");
+        let mut source = Cursor::new(resized.bytes.as_slice());
+        let mut dest = Cursor::new(Vec::new());
+        builder
+            .sign(&signer, "image/jpeg", &mut source, &mut dest)
+            .expect("ephemeral signing should succeed");
+
+        let reader =
+            Reader::from_stream("image/jpeg", Cursor::new(dest.into_inner())).expect("signed output should parse");
+        let codes = validation_codes(&reader);
+        assert!(
+            !codes.iter().any(|code| code == "claimSignature.mismatch"),
+            "validation codes were {codes:?}"
+        );
     }
 
     fn test_analysis(

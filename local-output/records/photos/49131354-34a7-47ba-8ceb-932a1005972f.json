@@ -1,0 +1,16 @@
+{
+  "id": "49131354-34a7-47ba-8ceb-932a1005972f",
+  "user_id": "local-user",
+  "storage_url": "http://localhost:8000/local-output/photos/local-user/49131354-34a7-47ba-8ceb-932a1005972f.jpg",
+  "storage_key": "photos/local-user/49131354-34a7-47ba-8ceb-932a1005972f.jpg",
+  "storage_provider": "local",
+  "object_key": "photos/local-user/49131354-34a7-47ba-8ceb-932a1005972f.jpg",
+  "public_url": "http://localhost:8000/local-output/photos/local-user/49131354-34a7-47ba-8ceb-932a1005972f.jpg",
+  "signed_url": null,
+  "file_ext": "jpg",
+  "width": 3072,
+  "height": 4080,
+  "title": "PXL_20260322_203157133.jpg",
+  "is_public": true,
+  "status": "ready"
+}
