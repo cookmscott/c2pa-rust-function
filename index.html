@@ -92,6 +92,13 @@
       background: #fffdf8;
     }
 
+    .control-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 160px;
+      gap: 0.9rem;
+      align-items: end;
+    }
+
     .uploader {
       display: grid;
       gap: 0.9rem;
@@ -216,6 +223,10 @@
         grid-template-columns: 1fr;
       }
 
+      .control-grid {
+        grid-template-columns: 1fr;
+      }
+
       .preview-grid {
         grid-template-columns: 1fr;
       }
@@ -230,19 +241,50 @@
   <main class="page">
     <h1>C2PA Manifest Tester</h1>
     <p class="intro">
-      Upload an image, preview it locally, then send it to your local Lambda endpoint and inspect the returned manifest JSON.
+      Upload an image, preview it locally, then send it to your Lambda endpoint and inspect the returned manifest JSON. When <code>APP_BACKEND=local</code>, the processed output is written to <code>local-output/</code> and can be previewed right here.
     </p>
 
     <section class="layout">
       <div class="card">
         <div class="card-inner">
-          <label class="field-label" for="endpoint">Lambda URL</label>
-          <input
-            class="endpoint"
-            id="endpoint"
-            type="url"
-            value="http://localhost:9000/lambda-url/bootstrap/"
-          />
+          <div class="control-grid">
+            <div>
+              <label class="field-label" for="endpoint">Lambda URL</label>
+              <input
+                class="endpoint"
+                id="endpoint"
+                type="url"
+                value="http://localhost:9000/lambda-url/bootstrap/"
+              />
+            </div>
+            <div>
+              <label class="field-label" for="longestEdge">Longest Side</label>
+              <input
+                class="endpoint"
+                id="longestEdge"
+                type="number"
+                min="1"
+                step="1"
+                value="1350"
+              />
+            </div>
+          </div>
+
+          <div style="margin-top: 1rem;">
+            <label class="field-label" for="accessToken">Access Token</label>
+            <input
+              class="endpoint"
+              id="accessToken"
+              type="text"
+              value="local-dev-token"
+              placeholder="Use LOCAL_AUTH_TOKEN for local mode or a Supabase access token for production mode"
+            />
+          </div>
+
+          <div class="meta" style="margin-top: 0.85rem;">
+            <div><strong>Local mode:</strong> set <code>APP_BACKEND=local</code> and make sure this token matches <code>LOCAL_AUTH_TOKEN</code>.</div>
+            <div><strong>Image preview:</strong> serve the repo root on <code>http://localhost:8000</code> so returned <code>photo.storage_url</code> images load here.</div>
+          </div>
 
           <div class="uploader">
             <div>
@@ -290,11 +332,20 @@
       <div class="section-title" style="padding: 1.25rem 1.25rem 0;">Manifest JSON</div>
       <pre id="responseOutput">No response yet.</pre>
     </section>
+
+    <section class="card" style="margin-top: 1.25rem;">
+      <div class="section-title" style="padding: 1.25rem 1.25rem 0;">Local Curl</div>
+      <pre style="margin: 0; padding: 1.25rem; overflow-x: auto;"><code>curl -i -X POST 'http://localhost:9000/lambda-url/bootstrap/?long=1350' \
+  -H 'Authorization: Bearer local-dev-token' \
+  -F 'file=@/absolute/path/to/image.jpg'</code></pre>
+    </section>
   </main>
 
   <script>
     const fileInput = document.getElementById("fileInput");
     const endpointInput = document.getElementById("endpoint");
+    const longestEdgeInput = document.getElementById("longestEdge");
+    const accessTokenInput = document.getElementById("accessToken");
     const submitButton = document.getElementById("submitButton");
     const previewImage = document.getElementById("previewImage");
     const previewPlaceholder = document.getElementById("previewPlaceholder");
@@ -355,16 +406,33 @@
       resultPlaceholder.style.display = "grid";
     }
 
-    function showResultImage(asset) {
-      if (!asset?.mime_type || !asset?.base64) {
+    function buildRequestUrl(endpoint, longestEdgeValue) {
+      const url = new URL(endpoint);
+      const trimmedValue = longestEdgeValue.trim();
+
+      if (trimmedValue) {
+        url.searchParams.set("long", trimmedValue);
+      } else {
+        url.searchParams.delete("long");
+      }
+
+      return url.toString();
+    }
+
+    function showResultImage(photo) {
+      if (!photo?.storage_url) {
         clearResultImage();
         return false;
       }
 
-      resultImage.src = `data:${asset.mime_type};base64,${asset.base64}`;
+      resultImage.src = photo.storage_url;
       resultImage.style.display = "block";
       resultPlaceholder.style.display = "none";
       return true;
+    }
+
+    function responseHeadersToObject(headers) {
+      return Object.fromEntries(headers.entries());
     }
 
     fileInput.addEventListener("change", () => {
@@ -378,6 +446,8 @@
     submitButton.addEventListener("click", async () => {
       const file = fileInput.files[0];
       const endpoint = endpointInput.value.trim();
+      const longestEdge = longestEdgeInput.value;
+      const accessToken = accessTokenInput.value.trim();
 
       if (!file) {
         status.textContent = "Choose an image first.";
@@ -389,17 +459,25 @@
         return;
       }
 
+      if (!accessToken) {
+        status.textContent = "Paste an access token first.";
+        return;
+      }
+
       const formData = new FormData();
       formData.append("file", file);
 
       submitButton.disabled = true;
-      status.textContent = "Uploading image to local Lambda...";
+      status.textContent = "Uploading image to Lambda...";
       responseOutput.textContent = "Waiting for response...";
       clearResultImage();
 
       try {
-        const response = await fetch(endpoint, {
+        const response = await fetch(buildRequestUrl(endpoint, longestEdge), {
           method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+          },
           body: formData,
         });
 
@@ -412,8 +490,19 @@
           parsed = { raw_response: text };
         }
 
-        responseOutput.textContent = JSON.stringify(parsed, null, 2);
-        const showedResult = showResultImage(parsed.asset);
+        responseOutput.textContent = JSON.stringify(
+          {
+            status: response.status,
+            status_text: response.statusText,
+            ok: response.ok,
+            headers: responseHeadersToObject(response.headers),
+            body: parsed,
+            raw_body: text,
+          },
+          null,
+          2
+        );
+        const showedResult = showResultImage(parsed.photo);
         status.textContent = response.ok
           ? showedResult
             ? "Upload complete. Processed image loaded."

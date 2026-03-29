@@ -8,17 +8,22 @@ name = "bootstrap"
 path = "src/main.rs"
 
 [dependencies]
-base64 = "0.22"
+aws-config = { version = "1", features = ["behavior-version-latest"] }
+aws-sdk-s3 = "1"
+chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 fast_image_resize = { version = "6", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+jsonwebtoken = "9"
 c2pa = "0.78"
 lambda_http = "0.13"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", features = ["json"] }
 multer = "3"
 bytes = "1"
 futures-util = "0.3"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }

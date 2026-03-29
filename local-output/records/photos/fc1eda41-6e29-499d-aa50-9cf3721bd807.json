@@ -1,0 +1,16 @@
+{
+  "id": "fc1eda41-6e29-499d-aa50-9cf3721bd807",
+  "user_id": "local-user",
+  "storage_url": "http://localhost:8000/local-output/photos/local-user/fc1eda41-6e29-499d-aa50-9cf3721bd807.jpg",
+  "storage_key": "photos/local-user/fc1eda41-6e29-499d-aa50-9cf3721bd807.jpg",
+  "storage_provider": "local",
+  "object_key": "photos/local-user/fc1eda41-6e29-499d-aa50-9cf3721bd807.jpg",
+  "public_url": "http://localhost:8000/local-output/photos/local-user/fc1eda41-6e29-499d-aa50-9cf3721bd807.jpg",
+  "signed_url": null,
+  "file_ext": "jpg",
+  "width": 4000,
+  "height": 3000,
+  "title": "verified_capture.jpg",
+  "is_public": true,
+  "status": "ready"
+}

@@ -1,17 +1,23 @@
 # C2PA Rust Lambda
 
-This repository contains a Rust AWS Lambda that accepts an uploaded image, reads its embedded C2PA manifest, and returns both the raw manifest data and a server-side provenance analysis.
+This repository contains a Rust AWS Lambda that accepts an uploaded image, optionally resizes it, updates provenance, and returns both the raw manifest data and a server-side provenance analysis.
 
-The Lambda currently does four things:
+The Lambda currently does five things:
 
 - parses a multipart upload with a `file` field
+- resizes JPEG and PNG uploads so the longest edge stays within a configured limit
+- signs resized outputs with a new C2PA manifest action describing the resize
 - attempts to read C2PA data from the uploaded asset
 - walks the manifest lineage from active manifest back to origin
-- returns analysis checks plus a policy-style verdict
+- returns analysis checks, a policy-style verdict, and the processed image payload
 
 ## Current Repo Shape
 
-- [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs): the Lambda entrypoint, upload handling, manifest analysis, verdict logic, and unit tests
+- [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs): the Lambda entrypoint, module wiring, shared image/C2PA helpers, and unit tests
+- [src/app.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/app.rs): request orchestration, response building, and handler flow
+- [src/auth.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/auth.rs): auth backends for Supabase JWT verification and local development
+- [src/storage.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/storage.rs): production persistence and the shared storage boundary
+- [src/local.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/local.rs): local filesystem persistence that avoids S3 and Supabase
 - [Cargo.toml](/Users/scottcook/Documents/side-projects/c2pa-rust-function/Cargo.toml): Rust package metadata, Lambda binary config, and dependencies
 - [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html): optional local-only browser client for manually testing the Lambda endpoint
 
@@ -116,10 +122,21 @@ The verdict is application policy, not a C2PA requirement. If this Lambda become
 
 ### Start the local Lambda
 
-For local signing, copy `.env.example` to `.env` and point it at your PEM files.
+For local development, copy `.env.example` to `.env`.
+
+Production-like local mode still uses your real S3 and Supabase configuration:
 
 ```bash
 cp .env.example .env
+cargo lambda watch
+```
+
+Fully local mode avoids external writes and stores outputs on disk instead:
+
+```bash
+cp .env.example .env
+echo 'APP_BACKEND=local' >> .env
+echo 'LOCAL_AUTH_TOKEN=local-dev-token' >> .env
 cargo lambda watch
 ```
 
@@ -133,6 +150,15 @@ http://localhost:9000/lambda-url/bootstrap/
 
 ```bash
 curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
+  -H "Authorization: Bearer <supabase-access-token-or-local-token>" \
+  -F "file=@/absolute/path/to/image.jpg"
+```
+
+You can override the longest-side resize limit with the `long` query param:
+
+```bash
+curl -X POST "http://localhost:9000/lambda-url/bootstrap/?long=1080" \
+  -H "Authorization: Bearer <supabase-access-token-or-local-token>" \
   -F "file=@/absolute/path/to/image.jpg"
 ```
 
@@ -140,12 +166,30 @@ curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
 
 The function automatically loads `.env` at startup in local development.
 
-Required for resize-and-sign flow:
+Required in all modes:
 
 - `C2PA_SIGN_CERT_PATH`: path to a PEM file containing the signing certificate followed by any intermediates
 - `C2PA_SIGN_KEY_PATH`: path to the PEM private key for that signing cert
 
-Optional:
+- `APP_BACKEND`: `production` or `local` (defaults to `production`)
+
+Required for `APP_BACKEND=production`:
+
+- `S3_REGION`: AWS region for the target S3 bucket
+- `S3_BUCKET`: bucket name where processed images are uploaded
+- `SUPABASE_URL`: your Supabase project URL
+- `SUPABASE_SERVICE_ROLE_KEY`: service-role key used for the server-side inserts
+- `SUPABASE_JWT_SECRET`: JWT secret used to verify the caller's Bearer token
+
+Optional for `APP_BACKEND=local`:
+
+- `LOCAL_AUTH_TOKEN`: token the local auth backend accepts in the Bearer header
+- `LOCAL_USER_ID`: user id written into local records, defaults to `local-user`
+- `LOCAL_BASE_URL`: base URL used when returning local image URLs, defaults to `http://localhost:8000`
+- `LOCAL_PUBLIC_PATH_PREFIX`: URL path prefix for locally served files, defaults to `local-output`
+- `LOCAL_OUTPUT_DIR`: directory where local files and JSON records are written, defaults to `local-output`
+
+Other optional settings:
 
 - `C2PA_SIGN_ALG`: signing algorithm such as `es256` or `ps256`
 - `C2PA_TIMESTAMP_URL`: timestamp authority URL
@@ -154,7 +198,21 @@ You can also provide the PEM contents directly with `C2PA_SIGN_CERT_PEM` and `C2
 
 ### Optional browser client
 
-If you want a quick manual upload UI during local development, open [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) in a browser and point it at the local Lambda URL above.
+If you want a quick manual upload UI during local development, serve [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) from the repo root in a second terminal:
+
+```bash
+python3 -m http.server 8000
+```
+
+Then open:
+
+```text
+http://localhost:8000/index.html
+```
+
+The page is already prefilled with the local Lambda URL and includes fields for `Longest Side` and an access token. The upload request sends `?long=<value>` plus `Authorization: Bearer <token>`.
+
+When `APP_BACKEND=local`, processed images and JSON records are written under `local-output/` by default. If you also serve the repo root with `python3 -m http.server 8000`, the returned `photo.storage_url` points at those local files so the browser preview still works.
 
 ### Run tests
 
@@ -162,8 +220,26 @@ If you want a quick manual upload UI during local development, open [index.html]
 cargo test
 ```
 
-## Deployment Readiness Notes
+## Deployment
 
-Before first AWS deployment, this repo is already close to a minimal shape. The main remaining cleanup item is deciding whether [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html) should stay in the repository as local QA tooling or move to a separate tools folder.
+This project is currently deployed with Cargo Lambda.
+
+### AWS CLI setup
+
+AWS CLI is configured locally with an access key and secret.
+
+### Build
+
+```bash
+cargo lambda build --release --arm64
+```
+
+### Deploy
+
+```bash
+cargo lambda deploy --binary-name bootstrap c2pa-photo-upload
+```
+
+That command creates or updates the `c2pa-photo-upload` Lambda function.
 
 The actual Lambda logic lives in [src/main.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/main.rs). That is the file to treat as the production implementation.

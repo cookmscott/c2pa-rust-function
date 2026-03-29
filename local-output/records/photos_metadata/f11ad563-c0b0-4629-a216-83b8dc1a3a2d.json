@@ -1,0 +1,573 @@
+{
+  "photo_id": "f11ad563-c0b0-4629-a216-83b8dc1a3a2d",
+  "file_size": 775439,
+  "mime_type": "image/jpeg",
+  "c2pa_manifest": {
+    "active_manifest": "urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819",
+    "manifests": {
+      "urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6": {
+        "claim_generator_info": [
+          {
+            "name": "Google C2PA SDK for Android",
+            "version": "852010424:854390713"
+          }
+        ],
+        "instance_id": "cc6fbdf5-0462-d5af-2ab7-4f9455b3c666",
+        "ingredients": [
+          {
+            "relationship": "parentOf",
+            "active_manifest": "urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6",
+            "validation_results": {
+              "activeManifest": {
+                "success": [
+                  {
+                    "code": "timeStamp.validated",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature"
+                  },
+                  {
+                    "code": "timeStamp.trusted",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature"
+                  },
+                  {
+                    "code": "signingCredential.trusted",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature"
+                  },
+                  {
+                    "code": "claimSignature.insideValidity",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature"
+                  },
+                  {
+                    "code": "claimSignature.validated",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.actions.v2"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.hash.data"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.hash.data.part"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.hash.data.part__1"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.hash.multi-asset"
+                  },
+                  {
+                    "code": "assertion.dataHash.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.hash.data"
+                  }
+                ],
+                "informational": [
+                  {
+                    "code": "signingCredential.ocsp.skipped",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature"
+                  },
+                  {
+                    "code": "assertion.dataHash.additionalExclusionsPresent",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.assertions/c2pa.hash.data"
+                  }
+                ],
+                "failure": []
+              }
+            },
+            "manifest_data": {
+              "format": "application/c2pa",
+              "identifier": "urn-c2pa-a6649bc6-65e5-4733-47f4-46f6d868b7d6-manifest_data.c2pa"
+            },
+            "label": "c2pa.ingredient.v3"
+          }
+        ],
+        "assertions": [
+          {
+            "label": "c2pa.actions.v2",
+            "data": {
+              "actions": [
+                {
+                  "action": "c2pa.opened",
+                  "parameters": {
+                    "ingredients": [
+                      {
+                        "url": "self#jumbf=c2pa.assertions/c2pa.ingredient.v3",
+                        "hash": "6Md8as895O077Spic9TyYTxpJa+0TX6fRSIl8WzmkXI="
+                      }
+                    ]
+                  }
+                },
+                {
+                  "action": "c2pa.deleted",
+                  "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/compositeWithTrainedAlgorithmicMedia"
+                },
+                {
+                  "action": "c2pa.orientation",
+                  "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/humanEdits"
+                },
+                {
+                  "action": "c2pa.cropped",
+                  "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/humanEdits"
+                }
+              ]
+            },
+            "created": true
+          }
+        ],
+        "signature_info": {
+          "alg": "Es256",
+          "issuer": "Google LLC",
+          "common_name": "Google Photos",
+          "cert_serial_number": "5496350925524468937851091442749347310119125353",
+          "time": "2026-01-16T00:33:15+00:00"
+        },
+        "label": "urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6",
+        "claim_version": 2
+      },
+      "urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819": {
+        "claim_generator_info": [
+          {
+            "name": "c2pa-rust-function",
+            "version": "0.1.0",
+            "org.contentauth.c2pa_rs": "0.78.2"
+          }
+        ],
+        "title": "Resized image",
+        "instance_id": "xmp:iid:d2ac5d13-66e2-441c-a22e-1d05271dce31",
+        "ingredients": [
+          {
+            "title": "Original upload",
+            "format": "image/jpeg",
+            "instance_id": "xmp:iid:060195ea-abe3-4e49-a65f-cefe99f6ed2f",
+            "relationship": "parentOf",
+            "active_manifest": "urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6",
+            "validation_results": {
+              "activeManifest": {
+                "success": [
+                  {
+                    "code": "timeStamp.validated",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                    "explanation": "timestamp message digest matched: Google Pixel Time Stamping Authority"
+                  },
+                  {
+                    "code": "claimSignature.insideValidity",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                    "explanation": "claim signature valid"
+                  },
+                  {
+                    "code": "claimSignature.validated",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                    "explanation": "claim signature valid"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.assertions/c2pa.ingredient.v3",
+                    "explanation": "hashed uri matched: self#jumbf=c2pa.assertions/c2pa.ingredient.v3"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.assertions/c2pa.actions.v2",
+                    "explanation": "hashed uri matched: self#jumbf=c2pa.assertions/c2pa.actions.v2"
+                  },
+                  {
+                    "code": "assertion.hashedURI.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.assertions/c2pa.hash.data",
+                    "explanation": "hashed uri matched: self#jumbf=c2pa.assertions/c2pa.hash.data"
+                  },
+                  {
+                    "code": "assertion.dataHash.match",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.assertions/c2pa.hash.data",
+                    "explanation": "data hash valid"
+                  }
+                ],
+                "informational": [
+                  {
+                    "code": "timeStamp.untrusted",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                    "explanation": "timestamp cert untrusted: Google Pixel Time Stamping Authority"
+                  }
+                ],
+                "failure": [
+                  {
+                    "code": "signingCredential.expired",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                    "explanation": "certificate expired"
+                  },
+                  {
+                    "code": "signingCredential.untrusted",
+                    "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                    "explanation": "signing certificate untrusted"
+                  }
+                ]
+              },
+              "ingredientDeltas": [
+                {
+                  "ingredientAssertionURI": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.assertions/c2pa.ingredient.v3",
+                  "validationDeltas": {
+                    "success": [
+                      {
+                        "code": "ingredient.manifest.validated",
+                        "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6",
+                        "explanation": "ingredient hash matched"
+                      }
+                    ],
+                    "informational": [
+                      {
+                        "code": "timeStamp.untrusted",
+                        "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+                        "explanation": "timestamp cert untrusted: Google Pixel Time Stamping Authority"
+                      }
+                    ],
+                    "failure": [
+                      {
+                        "code": "signingCredential.expired",
+                        "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+                        "explanation": "certificate expired"
+                      },
+                      {
+                        "code": "signingCredential.untrusted",
+                        "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+                        "explanation": "signing certificate untrusted"
+                      }
+                    ]
+                  }
+                }
+              ]
+            },
+            "manifest_data": {
+              "format": "application/c2pa",
+              "identifier": "urn-c2pa-cbcdb54e-9420-a53a-4991-4b053e5b5ea6-manifest_data.c2pa"
+            },
+            "label": "c2pa.ingredient.v3"
+          }
+        ],
+        "assertions": [
+          {
+            "label": "c2pa.actions.v2",
+            "data": {
+              "actions": [
+                {
+                  "action": "c2pa.opened",
+                  "parameters": {
+                    "ingredients": [
+                      {
+                        "url": "self#jumbf=c2pa.assertions/c2pa.ingredient.v3",
+                        "hash": "AUTGmS8skqQaU3/w30UfCYdTqlaRPaGl0+lTEdNp+AA="
+                      }
+                    ]
+                  }
+                },
+                {
+                  "action": "c2pa.resized",
+                  "softwareAgent": {
+                    "name": "c2pa-rust-function",
+                    "version": "0.1.0"
+                  },
+                  "parameters": {
+                    "ingredients": [
+                      {
+                        "url": "self#jumbf=c2pa.assertions/c2pa.ingredient.v3",
+                        "hash": "AUTGmS8skqQaU3/w30UfCYdTqlaRPaGl0+lTEdNp+AA="
+                      }
+                    ],
+                    "longestEdgeLimit": 1350,
+                    "to": {
+                      "height": 1046,
+                      "width": 1350
+                    },
+                    "from": {
+                      "height": 2578,
+                      "width": 3326
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "signature_info": {
+          "alg": "Es256",
+          "common_name": "Local C2PA Signer",
+          "cert_serial_number": "709557553160157751878330094394366048459012626718"
+        },
+        "label": "urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819",
+        "claim_version": 2
+      },
+      "urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6": {
+        "claim_generator_info": [
+          {
+            "name": "Google C2PA SDK for Android",
+            "version": "824699194:839895461"
+          }
+        ],
+        "instance_id": "540584bf-cf39-988c-350d-44226f3768a7",
+        "assertions": [
+          {
+            "label": "c2pa.actions.v2",
+            "data": {
+              "actions": [
+                {
+                  "action": "c2pa.created",
+                  "digitalSourceType": "http://cv.iptc.org/newscodes/digitalsourcetype/computationalCapture",
+                  "description": "Created by Pixel Camera."
+                }
+              ]
+            },
+            "created": true
+          },
+          {
+            "label": "c2pa.hash.data.part",
+            "data": {
+              "exclusions": [
+                {
+                  "start": 981,
+                  "length": 4
+                },
+                {
+                  "start": 993,
+                  "length": 2
+                },
+                {
+                  "start": 1017,
+                  "length": 2
+                },
+                {
+                  "start": 1041,
+                  "length": 1
+                },
+                {
+                  "start": 1077,
+                  "length": 2
+                },
+                {
+                  "start": 1109,
+                  "length": 24
+                },
+                {
+                  "start": 1133,
+                  "length": 24
+                },
+                {
+                  "start": 1157,
+                  "length": 8
+                },
+                {
+                  "start": 1165,
+                  "length": 24
+                },
+                {
+                  "start": 1189,
+                  "length": 8
+                },
+                {
+                  "start": 1197,
+                  "length": 11
+                },
+                {
+                  "start": 10187,
+                  "length": 6480
+                }
+              ],
+              "alg": "sha256",
+              "hash": "xyV+80DAsuE1vuTuOkorSKFiljeCYN03rapqkiN4E4s=",
+              "pad": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "pad2": []
+            },
+            "created": true
+          },
+          {
+            "label": "c2pa.hash.data.part__1",
+            "data": {
+              "alg": "sha256",
+              "hash": "s92z2BXXPaXPv68WWpmAs28yyx157q27WOsQn+BmFaw=",
+              "pad": []
+            },
+            "instance": 1,
+            "created": true
+          },
+          {
+            "label": "c2pa.hash.multi-asset",
+            "data": {
+              "parts": [
+                {
+                  "location": {
+                    "byteOffset": 0,
+                    "length": 1894733
+                  },
+                  "hashAssertion": {
+                    "url": "self#jumbf=c2pa.assertions/c2pa.hash.data.part",
+                    "hash": "iII3+FtA8k/52Jo3Q6nxKuE1YW5CIrnLGBeZ4sdtJZ8="
+                  },
+                  "optional": false
+                },
+                {
+                  "location": {
+                    "byteOffset": 1894733,
+                    "length": 28467
+                  },
+                  "hashAssertion": {
+                    "url": "self#jumbf=c2pa.assertions/c2pa.hash.data.part__1",
+                    "hash": "0MuyttEK7W4Hx7Ooghn12vTe0biysWj09Kv32tlOiZQ="
+                  },
+                  "optional": true
+                }
+              ],
+              "pad": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+              "pad2": "AA=="
+            },
+            "created": true
+          }
+        ],
+        "signature_info": {
+          "alg": "Es256",
+          "issuer": "Google LLC",
+          "common_name": "Pixel Camera",
+          "cert_serial_number": "2554390654388717921950301359135905455376689975",
+          "time": "2026-01-15T23:34:54+00:00"
+        },
+        "label": "urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6",
+        "claim_version": 2
+      }
+    },
+    "validation_status": [
+      {
+        "code": "signingCredential.untrusted",
+        "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.signature",
+        "explanation": "signing certificate untrusted"
+      },
+      {
+        "code": "claimSignature.mismatch",
+        "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.signature",
+        "explanation": "claim signature is not valid"
+      },
+      {
+        "code": "signingCredential.expired",
+        "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+        "explanation": "certificate expired"
+      },
+      {
+        "code": "signingCredential.untrusted",
+        "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+        "explanation": "signing certificate untrusted"
+      },
+      {
+        "code": "signingCredential.expired",
+        "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+        "explanation": "certificate expired"
+      },
+      {
+        "code": "signingCredential.untrusted",
+        "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+        "explanation": "signing certificate untrusted"
+      }
+    ],
+    "validation_results": {
+      "activeManifest": {
+        "success": [
+          {
+            "code": "assertion.hashedURI.match",
+            "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.assertions/c2pa.hash.data",
+            "explanation": "hashed uri matched: self#jumbf=c2pa.assertions/c2pa.hash.data"
+          },
+          {
+            "code": "assertion.hashedURI.match",
+            "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.assertions/c2pa.ingredient.v3",
+            "explanation": "hashed uri matched: self#jumbf=c2pa.assertions/c2pa.ingredient.v3"
+          },
+          {
+            "code": "assertion.hashedURI.match",
+            "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.assertions/c2pa.actions.v2",
+            "explanation": "hashed uri matched: self#jumbf=c2pa.assertions/c2pa.actions.v2"
+          },
+          {
+            "code": "assertion.dataHash.match",
+            "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.assertions/c2pa.hash.data",
+            "explanation": "data hash valid"
+          }
+        ],
+        "informational": [],
+        "failure": [
+          {
+            "code": "signingCredential.untrusted",
+            "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.signature",
+            "explanation": "signing certificate untrusted"
+          },
+          {
+            "code": "claimSignature.mismatch",
+            "url": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.signature",
+            "explanation": "claim signature is not valid"
+          }
+        ]
+      },
+      "ingredientDeltas": [
+        {
+          "ingredientAssertionURI": "self#jumbf=/c2pa/urn:c2pa:83a30496-99c8-4371-8dea-8d8a8635e819/c2pa.assertions/c2pa.ingredient.v3",
+          "validationDeltas": {
+            "success": [
+              {
+                "code": "ingredient.manifest.validated",
+                "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6",
+                "explanation": "ingredient hash matched"
+              }
+            ],
+            "informational": [
+              {
+                "code": "timeStamp.untrusted",
+                "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                "explanation": "timestamp cert untrusted: Google Pixel Time Stamping Authority"
+              }
+            ],
+            "failure": [
+              {
+                "code": "signingCredential.expired",
+                "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                "explanation": "certificate expired"
+              },
+              {
+                "code": "signingCredential.untrusted",
+                "url": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.signature",
+                "explanation": "signing certificate untrusted"
+              }
+            ]
+          }
+        },
+        {
+          "ingredientAssertionURI": "self#jumbf=/c2pa/urn:c2pa:cbcdb54e-9420-a53a-4991-4b053e5b5ea6/c2pa.assertions/c2pa.ingredient.v3",
+          "validationDeltas": {
+            "success": [],
+            "informational": [
+              {
+                "code": "timeStamp.untrusted",
+                "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+                "explanation": "timestamp cert untrusted: Google Pixel Time Stamping Authority"
+              }
+            ],
+            "failure": [
+              {
+                "code": "signingCredential.expired",
+                "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+                "explanation": "certificate expired"
+              },
+              {
+                "code": "signingCredential.untrusted",
+                "url": "self#jumbf=/c2pa/urn:c2pa:a6649bc6-65e5-4733-47f4-46f6d868b7d6/c2pa.signature",
+                "explanation": "signing certificate untrusted"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "validation_state": "Invalid"
+  },
+  "c2pa_verified": false,
+  "c2pa_verified_at": null,
+  "has_ai": true,
+  "original_filename": "capture_unverified.jpg",
+  "file_ext": "jpg",
+  "metadata_extracted_at": "2026-03-23T23:27:29.144575+00:00"
+}
