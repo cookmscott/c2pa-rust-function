@@ -6,11 +6,11 @@ The Lambda currently supports three request shapes:
 
 - `POST /upload/presign`: returns a presigned S3 `PUT` URL for a private temp object under `tmp/{user_id}/...`
 - `POST /upload/process`: reads a previously uploaded temp object from S3, processes it, stores the final asset under `public/{user_id}/...`, inserts the Supabase rows, and deletes the temp object
-- `POST /upload`: preserves the legacy multipart upload flow as a rollback path while the new presigned flow rolls out
+- `POST /upload`: preserves the legacy multipart upload flow as a rollback path for manual compatibility testing
 
-The processing pipeline still does five things:
+The processing pipeline does the following:
 
-- parses a multipart upload with a `file` field
+- reads image bytes from either the temp S3 object or the legacy multipart fallback
 - resizes JPEG and PNG uploads so the longest edge stays within a configured limit
 - signs resized outputs with a new C2PA manifest action describing the resize
 - attempts to read C2PA data from the uploaded asset
@@ -26,6 +26,8 @@ The processing pipeline still does five things:
 - [src/local.rs](/Users/scottcook/Documents/side-projects/c2pa-rust-function/src/local.rs): local filesystem persistence that avoids S3 and Supabase
 - [Cargo.toml](/Users/scottcook/Documents/side-projects/c2pa-rust-function/Cargo.toml): Rust package metadata, Lambda binary config, and dependencies
 - [index.html](/Users/scottcook/Documents/side-projects/c2pa-rust-function/index.html): optional local-only browser client for manually testing the Lambda endpoint
+
+The production app now uses only the presign/process flow. The legacy multipart route remains in the Lambda as a rollback path, but it is no longer the frontend's primary upload path.
 
 ## Response Shape
 

@@ -151,7 +151,7 @@ struct AnalysisResponse {
     manifest: Option<Value>,
     reason: Option<String>,
     processing: ProcessingSummary,
-    photo: PhotoResponse,
+    photo: Option<PhotoResponse>,
 }
 
 #[derive(Serialize)]

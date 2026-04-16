@@ -15,6 +15,10 @@ use crate::{
 };
 use c2pa::Reader;
 
+fn decision_allows_persist(decision: &Decision) -> bool {
+    matches!(decision, Decision::AcceptStrong | Decision::AcceptWeak)
+}
+
 #[derive(Clone)]
 pub(crate) struct AppState {
     pub(crate) auth: AuthService,
@@ -380,38 +384,45 @@ async fn process_uploaded_image(
         "Completed request step"
     );
 
-    let persist_started_at = Instant::now();
-    let stored_photo = app_state
-        .storage
-        .persist(PersistRequest {
-            user_id,
-            original_filename: original_filename.as_deref(),
-            mime_type: &resize_result.mime_type,
-            output_bytes: &output_bytes,
-            original_file_size: image_bytes.len(),
-            original_width: resize_result.original_width,
-            original_height: resize_result.original_height,
-            output_width: resize_result.output_width,
-            output_height: resize_result.output_height,
-            manifest: manifest.as_ref(),
-            c2pa_verified: matches!(
-                verdict.decision,
-                Decision::AcceptStrong | Decision::AcceptWeak
-            ),
-            has_ai: matches!(
-                verdict.ai_status,
-                AiStatus::AiEdited | AiStatus::AiGenerated
-            ),
-        })
-        .await
-        .map_err(|detail| ApiFailure::new(500, "Unable to persist processed image", detail))?;
-    tracing::info!(
-        step = "persist_outputs",
-        elapsed_ms = persist_started_at.elapsed().as_millis(),
-        photo_id = %stored_photo.id,
-        total_elapsed_ms = request_started_at.elapsed().as_millis(),
-        "Completed request step"
-    );
+    let stored_photo = if decision_allows_persist(&verdict.decision) {
+        let persist_started_at = Instant::now();
+        let stored_photo = app_state
+            .storage
+            .persist(PersistRequest {
+                user_id,
+                original_filename: original_filename.as_deref(),
+                mime_type: &resize_result.mime_type,
+                output_bytes: &output_bytes,
+                original_file_size: image_bytes.len(),
+                original_width: resize_result.original_width,
+                original_height: resize_result.original_height,
+                output_width: resize_result.output_width,
+                output_height: resize_result.output_height,
+                manifest: manifest.as_ref(),
+                c2pa_verified: true,
+                has_ai: matches!(
+                    verdict.ai_status,
+                    AiStatus::AiEdited | AiStatus::AiGenerated
+                ),
+            })
+            .await
+            .map_err(|detail| ApiFailure::new(500, "Unable to persist processed image", detail))?;
+        tracing::info!(
+            step = "persist_outputs",
+            elapsed_ms = persist_started_at.elapsed().as_millis(),
+            photo_id = %stored_photo.id,
+            total_elapsed_ms = request_started_at.elapsed().as_millis(),
+            "Completed request step"
+        );
+        Some(stored_photo)
+    } else {
+        tracing::info!(
+            step = "skip_persist_outputs",
+            total_elapsed_ms = request_started_at.elapsed().as_millis(),
+            "Skipped persistence because the manifest decision was not accepted"
+        );
+        None
+    };
 
     Ok(AnalysisResponse {
         has_c2pa,
@@ -420,12 +431,12 @@ async fn process_uploaded_image(
         manifest,
         reason,
         processing,
-        photo: PhotoResponse {
+        photo: stored_photo.map(|stored_photo| PhotoResponse {
             id: stored_photo.id,
             storage_url: stored_photo.storage_url,
             width: stored_photo.width,
             height: stored_photo.height,
-        },
+        }),
     })
 }
 
