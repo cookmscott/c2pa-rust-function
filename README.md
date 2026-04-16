@@ -1,8 +1,14 @@
 # C2PA Rust Lambda
 
-This repository contains a Rust AWS Lambda that accepts an uploaded image, optionally resizes it, updates provenance, and returns both the raw manifest data and a server-side provenance analysis.
+This repository contains a Rust AWS Lambda that can either presign a temporary S3 upload or process an uploaded image, optionally resize it, update provenance, and return both the raw manifest data and a server-side provenance analysis.
 
-The Lambda currently does five things:
+The Lambda currently supports three request shapes:
+
+- `POST /upload/presign`: returns a presigned S3 `PUT` URL for a private temp object under `tmp/{user_id}/...`
+- `POST /upload/process`: reads a previously uploaded temp object from S3, processes it, stores the final asset under `public/{user_id}/...`, inserts the Supabase rows, and deletes the temp object
+- `POST /upload`: preserves the legacy multipart upload flow as a rollback path while the new presigned flow rolls out
+
+The processing pipeline still does five things:
 
 - parses a multipart upload with a `file` field
 - resizes JPEG and PNG uploads so the longest edge stays within a configured limit
@@ -154,6 +160,24 @@ curl -X POST http://localhost:9000/lambda-url/bootstrap/ \
   -F "file=@/absolute/path/to/image.jpg"
 ```
 
+For the new presign flow:
+
+```bash
+curl -X POST http://localhost:9000/upload/presign \
+  -H "Authorization: Bearer <supabase-access-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"filename":"photo.jpg","contentType":"image/jpeg","fileSize":12345}'
+```
+
+Then upload the file directly to the returned `uploadUrl`, and finally call:
+
+```bash
+curl -X POST http://localhost:9000/upload/process \
+  -H "Authorization: Bearer <supabase-access-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"tmpKey":"tmp/<user-id>/<uuid>.jpg","originalFilename":"photo.jpg"}'
+```
+
 You can override the longest-side resize limit with the `long` query param:
 
 ```bash
@@ -177,6 +201,9 @@ Required for `APP_BACKEND=production`:
 
 - `S3_REGION`: AWS region for the target S3 bucket
 - `S3_BUCKET`: bucket name where processed images are uploaded
+- `TMP_UPLOAD_PREFIX`: private prefix for presigned temp uploads, defaults to `tmp`
+- `PUBLIC_UPLOAD_PREFIX`: public prefix for final processed images, defaults to `public`
+- `PRESIGN_EXPIRY_SECONDS`: presigned upload lifetime in seconds, defaults to `600`
 - `SUPABASE_URL`: your Supabase project URL
 - `SUPABASE_SERVICE_ROLE_KEY`: service-role key used for the server-side inserts
 - `SUPABASE_JWT_SECRET`: JWT secret used to verify the caller's Bearer token

@@ -468,7 +468,11 @@ fn normalize_env_pem(value: &str) -> String {
     let unquoted = trimmed
         .strip_prefix('"')
         .and_then(|inner| inner.strip_suffix('"'))
-        .or_else(|| trimmed.strip_prefix('\'').and_then(|inner| inner.strip_suffix('\'')))
+        .or_else(|| {
+            trimmed
+                .strip_prefix('\'')
+                .and_then(|inner| inner.strip_suffix('\''))
+        })
         .unwrap_or(trimmed);
 
     unquoted.replace("\\n", "\n").replace("\r\n", "\n")
@@ -642,7 +646,8 @@ fn requested_max_dimension(request: &Request) -> Result<Option<u32>, String> {
                 })?;
                 if parsed == 0 {
                     return Err(
-                        "Invalid `longest` query parameter `0`. Use a positive integer.".to_string(),
+                        "Invalid `longest` query parameter `0`. Use a positive integer."
+                            .to_string(),
                     );
                 }
                 return Ok(Some(parsed));
@@ -1258,9 +1263,10 @@ mod tests {
     #[test]
     fn local_backend_signer_self_verifies() {
         let image = DynamicImage::ImageRgb8(ImageBuffer::from_pixel(2000, 1500, Rgb([0, 0, 0])));
-        let original_bytes = encode_image(&image, ImageFormat::Jpeg).expect("jpeg encoding should work");
-        let resized =
-            resize_image_to_limit("image/jpeg", &original_bytes, MAX_IMAGE_DIMENSION).expect("resize should succeed");
+        let original_bytes =
+            encode_image(&image, ImageFormat::Jpeg).expect("jpeg encoding should work");
+        let resized = resize_image_to_limit("image/jpeg", &original_bytes, MAX_IMAGE_DIMENSION)
+            .expect("resize should succeed");
 
         let definition = json!({
             "title": "Resized image",
@@ -1292,15 +1298,16 @@ mod tests {
             builder.add_action(action).expect("action should be added");
         }
 
-        let signer = EphemeralSigner::new("c2pa-rust-function.local").expect("ephemeral signer should build");
+        let signer = EphemeralSigner::new("c2pa-rust-function.local")
+            .expect("ephemeral signer should build");
         let mut source = Cursor::new(resized.bytes.as_slice());
         let mut dest = Cursor::new(Vec::new());
         builder
             .sign(&signer, "image/jpeg", &mut source, &mut dest)
             .expect("ephemeral signing should succeed");
 
-        let reader =
-            Reader::from_stream("image/jpeg", Cursor::new(dest.into_inner())).expect("signed output should parse");
+        let reader = Reader::from_stream("image/jpeg", Cursor::new(dest.into_inner()))
+            .expect("signed output should parse");
         let codes = validation_codes(&reader);
         assert!(
             !codes.iter().any(|code| code == "claimSignature.mismatch"),
