@@ -111,10 +111,17 @@ impl LocalStorage {
 }
 
 fn file_extension_for_mime_type(mime_type: &str) -> &'static str {
-    if mime_type == "image/png" {
-        "png"
-    } else {
-        "jpg"
+    match mime_type {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/avif" => "avif",
+        "image/heic" => "heic",
+        "image/heif" => "heif",
+        _ => "bin",
     }
 }
 

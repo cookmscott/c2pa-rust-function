@@ -8,10 +8,9 @@ use crate::{
     storage::{PersistRequest, PresignTempUploadRequest, StorageService, TempUploadRequest},
 };
 use crate::{
-    build_analysis, build_verdict, normalize_image_mime_type, parse_uploaded_image,
-    processing_summary, requested_max_dimension, resize_image_to_limit, sign_resized_image,
-    validation_codes, AiStatus, AnalysisResponse, Decision, OriginStatus, PhotoResponse,
-    ProcessingSummary, TrustTier, Verdict,
+    build_analysis, build_verdict, inspect_image_dimensions, normalize_image_mime_type,
+    parse_uploaded_image, processing_summary, validation_codes, AiStatus, AnalysisResponse,
+    Decision, OriginStatus, PhotoResponse, ProcessingSummary, TrustTier, Verdict,
 };
 use c2pa::Reader;
 
@@ -189,10 +188,6 @@ async fn handle_process_request(
     user_id: &str,
     app_state: &AppState,
 ) -> Result<Response<Body>, Error> {
-    let max_dimension = match requested_max_dimension(&event) {
-        Ok(value) => value,
-        Err(detail) => return error_response(400, "Invalid query parameter", &detail),
-    };
     let request_started_at = Instant::now();
     let request: ProcessTmpRequest = match parse_json_body(event) {
         Ok(request) => request,
@@ -226,7 +221,6 @@ async fn handle_process_request(
         request.original_filename,
         temp_upload.mime_type,
         temp_upload.bytes,
-        max_dimension,
         app_state,
     )
     .await
@@ -254,11 +248,6 @@ async fn handle_legacy_upload(
     user_id: &str,
     app_state: &AppState,
 ) -> Result<Response<Body>, Error> {
-    let max_dimension = match requested_max_dimension(&event) {
-        Ok(value) => value,
-        Err(detail) => return error_response(400, "Invalid query parameter", &detail),
-    };
-
     let parse_started_at = Instant::now();
     let (mime_type, original_filename, image_bytes) = match parse_uploaded_image(event).await {
         Ok(upload) => upload,
@@ -277,7 +266,6 @@ async fn handle_legacy_upload(
         original_filename,
         mime_type,
         image_bytes,
-        max_dimension,
         app_state,
     )
     .await
@@ -292,69 +280,35 @@ async fn process_uploaded_image(
     original_filename: Option<String>,
     mime_type: String,
     image_bytes: Vec<u8>,
-    max_dimension: Option<u32>,
     app_state: &AppState,
 ) -> Result<AnalysisResponse, ApiFailure> {
     let request_started_at = Instant::now();
     let normalized_mime_type = normalize_image_mime_type(&mime_type);
 
-    let resize_started_at = Instant::now();
-    let resize_result = match max_dimension {
-        Some(max_dimension) => {
-            resize_image_to_limit(&normalized_mime_type, &image_bytes, max_dimension)
-                .map_err(|detail| ApiFailure::new(415, "Unsupported image", detail))?
-        }
-        None => resize_image_to_limit(&normalized_mime_type, &image_bytes, u32::MAX)
-            .map_err(|detail| ApiFailure::new(415, "Unsupported image", detail))?,
-    };
+    let inspect_started_at = Instant::now();
+    let inspected_dimensions = inspect_image_dimensions(&normalized_mime_type, &image_bytes).ok();
     tracing::info!(
-        step = "resize_image",
-        elapsed_ms = resize_started_at.elapsed().as_millis(),
-        resized = resize_result.resized,
-        original_width = resize_result.original_width,
-        original_height = resize_result.original_height,
-        output_width = resize_result.output_width,
-        output_height = resize_result.output_height,
-        max_longest_edge = max_dimension,
-        output_bytes = resize_result.bytes.len(),
-        "Completed request step"
-    );
-
-    let sign_started_at = Instant::now();
-    let output_bytes = if resize_result.resized {
-        let max_dimension =
-            max_dimension.expect("resized output requires a requested max dimension");
-        sign_resized_image(
-            &resize_result.mime_type,
-            &image_bytes,
-            &resize_result,
-            max_dimension,
-        )
-        .map_err(|detail| ApiFailure::new(500, "Unable to sign resized image", detail))?
-    } else {
-        resize_result.bytes.clone()
-    };
-    tracing::info!(
-        step = "sign_resized_output",
-        elapsed_ms = sign_started_at.elapsed().as_millis(),
-        skipped = !resize_result.resized,
-        output_bytes = output_bytes.len(),
+        step = "inspect_image",
+        elapsed_ms = inspect_started_at.elapsed().as_millis(),
+        width = inspected_dimensions.map(|(width, _)| width),
+        height = inspected_dimensions.map(|(_, height)| height),
+        mime_type = %normalized_mime_type,
+        input_bytes = image_bytes.len(),
         "Completed request step"
     );
 
     let processing_started_at = Instant::now();
-    let processing: ProcessingSummary =
-        processing_summary(&resize_result, resize_result.resized, max_dimension);
+    let processing: ProcessingSummary = processing_summary(inspected_dimensions);
     tracing::info!(
         step = "build_processing_response",
         elapsed_ms = processing_started_at.elapsed().as_millis(),
-        output_bytes = output_bytes.len(),
+        output_bytes = image_bytes.len(),
         "Completed request step"
     );
 
     let analyze_started_at = Instant::now();
     let (has_c2pa, verdict, analysis, manifest, reason) =
-        match Reader::from_stream(&resize_result.mime_type, Cursor::new(&output_bytes)) {
+        match Reader::from_stream(&normalized_mime_type, Cursor::new(&image_bytes)) {
             Ok(reader) => {
                 let codes = validation_codes(&reader);
                 let analysis = build_analysis(&reader);
@@ -385,19 +339,21 @@ async fn process_uploaded_image(
     );
 
     let stored_photo = if decision_allows_persist(&verdict.decision) {
+        let (width, height) = inspect_image_dimensions(&normalized_mime_type, &image_bytes)
+            .map_err(|detail| ApiFailure::new(415, "Unsupported image", detail))?;
         let persist_started_at = Instant::now();
         let stored_photo = app_state
             .storage
             .persist(PersistRequest {
                 user_id,
                 original_filename: original_filename.as_deref(),
-                mime_type: &resize_result.mime_type,
-                output_bytes: &output_bytes,
+                mime_type: &normalized_mime_type,
+                output_bytes: &image_bytes,
                 original_file_size: image_bytes.len(),
-                original_width: resize_result.original_width,
-                original_height: resize_result.original_height,
-                output_width: resize_result.output_width,
-                output_height: resize_result.output_height,
+                original_width: width,
+                original_height: height,
+                output_width: width,
+                output_height: height,
                 manifest: manifest.as_ref(),
                 c2pa_verified: true,
                 has_ai: matches!(

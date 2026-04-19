@@ -12,7 +12,6 @@ aws-config = { version = "1", features = ["behavior-version-latest"] }
 aws-sdk-s3 = "1"
 chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
-fast_image_resize = { version = "6", features = ["image"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 jsonwebtoken = "9"
 c2pa = "0.78"
