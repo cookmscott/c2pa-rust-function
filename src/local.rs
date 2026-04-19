@@ -15,7 +15,8 @@ pub(crate) struct LocalStorage {
 
 impl LocalStorage {
     pub(crate) fn from_env() -> Self {
-        let output_dir = env::var("LOCAL_OUTPUT_DIR").unwrap_or_else(|_| "local-output".to_string());
+        let output_dir =
+            env::var("LOCAL_OUTPUT_DIR").unwrap_or_else(|_| "local-output".to_string());
         let public_base_url =
             env::var("LOCAL_BASE_URL").unwrap_or_else(|_| "http://localhost:8000".to_string());
         let public_path_prefix =
@@ -110,10 +111,17 @@ impl LocalStorage {
 }
 
 fn file_extension_for_mime_type(mime_type: &str) -> &'static str {
-    if mime_type == "image/png" {
-        "png"
-    } else {
-        "jpg"
+    match mime_type {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/bmp" => "bmp",
+        "image/tiff" => "tiff",
+        "image/avif" => "avif",
+        "image/heic" => "heic",
+        "image/heif" => "heif",
+        _ => "bin",
     }
 }
 
@@ -135,27 +143,51 @@ fn sanitize_path_component(value: &str) -> String {
 
 fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed to create local output directory `{}`: {err}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "Failed to create local output directory `{}`: {err}",
+                parent.display()
+            )
+        })?;
     }
 
-    fs::write(path, bytes)
-        .map_err(|err| format!("Failed to write local output file `{}`: {err}", path.display()))
+    fs::write(path, bytes).map_err(|err| {
+        format!(
+            "Failed to write local output file `{}`: {err}",
+            path.display()
+        )
+    })
 }
 
 fn write_json(path: &Path, value: &serde_json::Value) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("Failed to create local records directory `{}`: {err}", parent.display()))?;
+        fs::create_dir_all(parent).map_err(|err| {
+            format!(
+                "Failed to create local records directory `{}`: {err}",
+                parent.display()
+            )
+        })?;
     }
 
-    let serialized = serde_json::to_vec_pretty(value)
-        .map_err(|err| format!("Failed to serialize local JSON record `{}`: {err}", path.display()))?;
+    let serialized = serde_json::to_vec_pretty(value).map_err(|err| {
+        format!(
+            "Failed to serialize local JSON record `{}`: {err}",
+            path.display()
+        )
+    })?;
 
-    fs::write(path, serialized)
-        .map_err(|err| format!("Failed to write local JSON record `{}`: {err}", path.display()))
+    fs::write(path, serialized).map_err(|err| {
+        format!(
+            "Failed to write local JSON record `{}`: {err}",
+            path.display()
+        )
+    })
 }
 
 fn join_url(base: &str, path: &str) -> String {
-    format!("{}/{}", base.trim_end_matches('/'), path.trim_start_matches('/'))
+    format!(
+        "{}/{}",
+        base.trim_end_matches('/'),
+        path.trim_start_matches('/')
+    )
 }
